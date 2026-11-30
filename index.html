@@ -5048,6 +5048,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       }
       input.value = v;
     }
+    // Data de hoje em AAAA-MM-DD no fuso do aparelho (toISOString usa UTC e,
+    // no fim da noite em Cuiabá, já devolveria o dia seguinte).
+    function dataHojeIsoLocal(d = new Date()) {
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
     function dataBrParaIso(texto) {
       if (!dataValida(texto)) return '';
       const [dia, mes, ano] = texto.split('/');
@@ -5265,30 +5270,6 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     document.addEventListener('keydown', evento => {
       if (evento.key === 'Escape') toggleMenuExportar(true);
     });
-    // Alternar seções internas
-    function mostrarSecao(id) {
-      const secoes = document.querySelectorAll('#modalMeuCasamento .secao');
-      secoes.forEach(sec => sec.style.display = 'none');
-      document.getElementById(id).style.display = 'block';
-      // Carrega dados específicos ao abrir certas seções
-      if (id === 'secaoNotificacoes') {
-        if (typeof carregarConfigNotificacoes === 'function') carregarConfigNotificacoes();
-        if (typeof renderizarFilaNotificacoes === 'function') renderizarFilaNotificacoes();
-      }
-      if (id === 'secaoAgenda') {
-        if (typeof listarCompromissos === 'function') listarCompromissos();
-      }
-      if (id === 'secaoDadosCasamento') {
-        // Onda 1: os dados fixos do evento vivem aqui (saíram da Agenda).
-        carregarCamposCasamento();
-      }
-      if (id === 'secaoOrcamento') carregarCamposOrcamento();
-      if (id === 'secaoListaEspera') listarListaEspera();
-      if (id === 'secaoCriancas') listarCriancas();
-      if (id === 'secaoPadrinhos') listarPadrinhos();
-      if (id === 'secaoCronograma') listarCronograma();
-      if (id === 'secaoSite' && typeof carregarCamposSite === 'function') carregarCamposSite();
-    }
     // ===== Persistência básica =====
     // =====================================================================
     // CONFIG_SISTEMA — parâmetros centrais do sistema. Alterar valores aqui
@@ -5323,6 +5304,15 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         // Para trocar a senha: rode sha256Hex('nova senha') no console e cole aqui.
         senhaHash: 'd75d2fbe61c82dce3942d2841e07d8162a75124e779dd4c73f42c664d14d9263',
         senhaLimparDadosHash: 'ab3f4179bfbcdf7f11b9d2b033ca5fd18d76cdbedc5f7050a3f02746744cecb2',
+        // Autenticação REAL pelo Supabase Auth (validada no servidor + RLS).
+        // Desligada por padrão: só ative DEPOIS de criar os usuários no
+        // Supabase e aplicar o script SQL de RLS (ver SUPABASE-SEGURANCA.md).
+        // Com "ativo: true", a senha digitada é a do usuário no Supabase Auth
+        // e a senha local (senhaHash) deixa de ser usada no login.
+        autenticacaoSupabase: {
+          ativo: false,
+          emails: { paula: '', fabio: '' }   // e-mail de cada usuário no Supabase Auth
+        },
         sessao: {
           inatividadeMs: 5 * 60 * 1000,        // logout automático
           lockTtlMs: 150 * 1000,               // expiração do cadeado p/ outro acesso
@@ -5427,9 +5417,16 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     const SUPABASE_KEY = 'sb_publishable_8FHydPz2MLOd8HMgkHri4Q_LzQT4CJg';
     // Cliente Supabase (criado após o script externo carregar)
     let supabaseClient = null;
+    let _tokenAcessoNuvem = null;   // JWT do usuário (quando o Supabase Auth está ativo)
     // ID da linha no banco — preenchido na primeira carga (existe apenas 1 linha
     // para o sistema todo).
     let nuvemRowId = null;
+    // Revisão da linha principal na nuvem. Cada gravação só é aceita se o
+    // banco ainda estiver na revisão que esta aba carregou; caso contrário,
+    // outra aba/dispositivo gravou antes e a gravação é recusada (sem
+    // sobrescrever silenciosamente o trabalho alheio).
+    let _revisaoNuvem = 0;
+    let _conflitoNuvem = false;
     // Última carga bem-sucedida — usado pelo indicador de sincronização
     let ultimaSync = null;
     // Fila/debounce para não enviar requests demais quando salvar dispara em
@@ -5455,6 +5452,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       }
       try {
         supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        // Mantém o JWT atual à mão para a liberação do cadeado no fechamento
+        // da aba (fetch keepalive não consegue esperar o SDK).
+        if (supabaseClient.auth && typeof supabaseClient.auth.onAuthStateChange === 'function') {
+          supabaseClient.auth.onAuthStateChange((evento, sessao) => { _tokenAcessoNuvem = sessao ? sessao.access_token : null; });
+        }
       } catch (e) {
         notificar('Erro ao conectar com a nuvem: ' + e.message + '\nO sistema não funcionará. Verifique sua conexão e recarregue a página.');
       }
@@ -5646,6 +5648,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           return false;
         }
         nuvemRowId = principal.id;
+        _revisaoNuvem = Number((principal.Dados || {})._revisao) || 0;
+        _conflitoNuvem = false;
         const dadosNuvem = principal.Dados || {};
         // Copia campo por campo para o objeto `dados` em memória (sem trocar
         // a referência — outras partes do código guardam o objeto).
@@ -5677,7 +5681,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     // Botão "Recarregar" (no indicador de sync) — re-baixa os dados e
     // re-renderiza as telas que importam.
     async function recarregarDaNuvem() {
-      if (_haAlteracoesNaoSincronizadas && !await salvarNaNuvemAgora()) return;
+      if (_conflitoNuvem) {
+        if (!confirm('Carregar a versão mais recente da nuvem?\n\nAs alterações desta aba que não puderam ser gravadas estão no backup "conflito" (menu Backups automáticos).')) return;
+        if (_timerSalvarNuvem) { clearTimeout(_timerSalvarNuvem); _timerSalvarNuvem = null; }
+        _haAlteracoesNaoSincronizadas = false;
+      } else if (_haAlteracoesNaoSincronizadas && !await salvarNaNuvemAgora()) return;
       const ok = await carregarDaNuvem();
       if (!ok) return;
       // Re-renderiza tudo
@@ -5887,7 +5895,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           keepalive: true,
           headers: {
             'apikey': SUPABASE_KEY,
-            'Authorization': 'Bearer ' + SUPABASE_KEY,
+            'Authorization': 'Bearer ' + (_tokenAcessoNuvem || SUPABASE_KEY),
             'Content-Type': 'application/json',
             'Prefer': 'return=minimal'
           },
@@ -5940,7 +5948,13 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       _logoutEmAndamento = true;
       pararMonitorInatividade();
       pararHeartbeat();
-      liberarLock();          // assíncrono, melhor-esforço
+      // Libera o cadeado ANTES de encerrar a sessão da nuvem: com RLS ativo,
+      // depois do signOut a escrita no cadeado seria recusada.
+      liberarLock().finally(() => {
+        if (autenticacaoNuvemAtiva() && supabaseClient) {
+          supabaseClient.auth.signOut().catch(erro => console.warn('Falha ao encerrar a sessão da nuvem:', erro));
+        }
+      });
       limparSessao();
       document.querySelectorAll('.modal').forEach(modal => {
         modal.style.display = 'none';
@@ -6005,7 +6019,27 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     function normalizarUsuario(v) {
       return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
     }
-    function validarSenhaSistema() {
+    function autenticacaoNuvemAtiva() {
+      const cfg = CONFIG_SISTEMA.seguranca.autenticacaoSupabase;
+      return !!(cfg && cfg.ativo);
+    }
+    // Sessão do Supabase Auth ainda válida? (o SDK guarda e renova o token)
+    async function sessaoNuvemValida() {
+      if (!autenticacaoNuvemAtiva()) return true;
+      if (!await aguardarSupabase()) return false;
+      try {
+        const { data, error } = await supabaseClient.auth.getSession();
+        if (error) throw error;
+        return !!(data && data.session);
+      } catch (erro) {
+        console.warn('Não foi possível verificar a sessão da nuvem:', erro);
+        return false;
+      }
+    }
+    let _validacaoLoginEmAndamento = false;
+    let _entradaEmAndamento = false;
+    async function validarSenhaSistema() {
+      if (_validacaoLoginEmAndamento || _entradaEmAndamento) return;   // evita duplo envio do login
       const inpUser = document.getElementById('inputUsuarioSistema');
       const inp = document.getElementById('inputSenhaSistema');
       const erro = document.getElementById('erroSenhaSistema');
@@ -6019,12 +6053,29 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         if (inpUser) { inpUser.focus(); }
         return;
       }
-      if (!senhaConfere(senha, CONFIG_SISTEMA.seguranca.senhaHash)) {
-        if (erro) {
-          erro.textContent = CONFIG_SISTEMA.textos.senhaIncorreta;
-          erro.style.display = 'block';
-        }
+      const recusar = (texto) => {
+        if (erro) { erro.textContent = texto; erro.style.display = 'block'; }
         if (inp) { inp.value = ''; inp.focus(); }
+      };
+      if (autenticacaoNuvemAtiva()) {
+        const email = String((CONFIG_SISTEMA.seguranca.autenticacaoSupabase.emails || {})[usuario] || '').trim();
+        if (!email) { recusar('Login na nuvem não configurado para este usuário. Informe o e-mail em CONFIG_SISTEMA.'); return; }
+        if (!senha) { recusar(CONFIG_SISTEMA.textos.senhaIncorreta); return; }
+        _validacaoLoginEmAndamento = true;
+        try {
+          if (!await aguardarSupabase()) { recusar('Sem conexão com a nuvem. Verifique a internet e tente novamente.'); return; }
+          const { error: erroAuth } = await supabaseClient.auth.signInWithPassword({ email, password: senha });
+          if (erroAuth) {
+            const credencial = /invalid|credenciais|credentials/i.test(erroAuth.message || '') || erroAuth.status === 400;
+            recusar(credencial ? CONFIG_SISTEMA.textos.senhaIncorreta : 'Não foi possível entrar agora. Verifique a conexão e tente novamente.');
+            if (!credencial) console.warn('Falha no login da nuvem:', erroAuth);
+            return;
+          }
+        } finally {
+          _validacaoLoginEmAndamento = false;
+        }
+      } else if (!senhaConfere(senha, CONFIG_SISTEMA.seguranca.senhaHash)) {
+        recusar(CONFIG_SISTEMA.textos.senhaIncorreta);
         return;
       }
       // Usuário e senha corretos → grava sessão, esconde a tela, carrega e inicializa
@@ -6036,11 +6087,36 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
 
     // Entra no sistema após a validação (ou após detectar sessão válida).
     // Antes de liberar o acesso, tenta tomar o cadeado de sessão única.
+    // Uma única entrada por vez: cliques repetidos em "Entrar" (ou Enter +
+    // clique) disparavam várias cargas, inicializações e cadeados duplicados.
     async function entrarNoSistema() {
+      if (_entradaEmAndamento) return;
+      _entradaEmAndamento = true;
+      const botaoEntrar = document.querySelector('#telaSenha .btn-success');
+      if (botaoEntrar) { botaoEntrar.disabled = true; botaoEntrar.setAttribute('aria-busy', 'true'); }
+      try {
+        await executarEntradaNoSistema();
+      } finally {
+        _entradaEmAndamento = false;
+        if (botaoEntrar) { botaoEntrar.disabled = false; botaoEntrar.removeAttribute('aria-busy'); }
+      }
+    }
+    async function executarEntradaNoSistema() {
       const tela = document.getElementById('telaSenha');
       const erro = document.getElementById('erroSenhaSistema');
       setIndicadorSync('salvando', 'Verificando acesso...');
       await aguardarSupabase();
+      if (!await sessaoNuvemValida()) {
+        // Sessão local existe, mas a da nuvem expirou ou foi encerrada.
+        // Mantém o token do aparelho (TOKEN_CHAVE): ele identifica o cadeado
+        // deste mesmo aparelho e evita o falso "já existe um acesso ativo".
+        try { localStorage.removeItem(SESSAO_CHAVE); localStorage.removeItem(SESSAO_TS_CHAVE); }
+        catch (erroLocal) { console.warn('Não foi possível limpar a sessão local:', erroLocal); }
+        if (tela) tela.style.display = 'flex';
+        if (erro) { erro.textContent = 'Sua sessão expirou. Faça login novamente.'; erro.style.display = 'block'; }
+        setIndicadorSync('oculto');
+        return;
+      }
       const res = await adquirirLock();
       if (res === false) {
         // Já existe outro acesso ativo -> bloqueia este.
@@ -6145,12 +6221,32 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         }
         return false;
       }
+      if (_conflitoNuvem) {
+        if (versaoAlvo === _versaoSalvamentoSolicitada) {
+          setIndicadorSync('erro', 'Conflito: recarregue');
+          finalizarNotificacoesDeSalvamento(false);
+        }
+        return false;
+      }
       try {
-        const { error } = await supabaseClient
+        const revisaoBase = _revisaoNuvem;
+        const proximaRevisao = revisaoBase + 1;
+        conteudo._revisao = proximaRevisao;
+        let consulta = supabaseClient
           .from('dados_casamento')
           .update({ "Dados": conteudo })
           .eq('id', nuvemRowId);
+        consulta = revisaoBase > 0
+          ? consulta.eq('Dados->>_revisao', String(revisaoBase))
+          : consulta.is('Dados->>_revisao', null);   // linha gravada por versões anteriores
+        const { data: gravadas, error } = await consulta.select('id');
         if (error) throw error;
+        if (!Array.isArray(gravadas) || gravadas.length === 0) {
+          await tratarConflitoNuvem();
+          return false;
+        }
+        _revisaoNuvem = proximaRevisao;
+        dados._revisao = proximaRevisao;
         ultimaSync = new Date();
         if (versaoAlvo === _versaoSalvamentoSolicitada) {
           _haAlteracoesNaoSincronizadas = false;
@@ -6174,6 +6270,21 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       }
     }
 
+    // Outra aba/dispositivo gravou depois que esta aba carregou os dados.
+    // As alterações locais NÃO sobrescrevem o banco: são guardadas num backup
+    // "conflito" (restaurável) e o usuário é orientado a recarregar.
+    async function tratarConflitoNuvem() {
+      if (_conflitoNuvem) return;
+      _conflitoNuvem = true;
+      setIndicadorSync('erro', 'Conflito: recarregue');
+      finalizarNotificacoesDeSalvamento(false);
+      const guardado = await fazerBackupAutomatico(true, 'conflito — alterações desta aba');
+      notificar('Os dados foram alterados em outra aba ou dispositivo depois que esta tela foi aberta. ' +
+        'Para não apagar essas alterações, esta aba não gravou por cima.' +
+        (guardado ? ' Suas alterações desta aba foram guardadas no backup "conflito".' : ' Exporte um JSON desta aba antes de recarregar.') +
+        ' Clique em ↻ (recarregar) para trabalhar com a versão mais recente.', 'erro');
+    }
+
     // ===== Backups automáticos na nuvem =====
     // A cada dia de uso, no primeiro salvamento bem-sucedido, guarda um
     // instantâneo completo de `dados` numa linha separada (_tipo:'auto_backup').
@@ -6184,7 +6295,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     async function fazerBackupAutomatico(forcar, etiqueta) {
       try {
         if (!supabaseClient) return false;
-        const hoje = new Date().toISOString().slice(0, 10);
+        const hoje = dataHojeIsoLocal();
         if (!forcar) {
           let ult = null;
           try { ult = sessionStorage.getItem(BACKUP_GUARDA_CHAVE); } catch (e) { /* segue */ }
@@ -6245,7 +6356,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           const div = document.createElement('div');
           div.className = 'item-lista';
           div.innerHTML = `<strong>${quando.toLocaleDateString(CONFIG_SISTEMA.geral.idioma)} ${quando.toLocaleTimeString(CONFIG_SISTEMA.geral.idioma, {hour:'2-digit',minute:'2-digit'})}</strong>` +
-            (b.etiqueta ? ` <span class="etiqueta-venc proxima">${b.etiqueta}</span>` : '') +
+            (b.etiqueta ? ` <span class="etiqueta-venc proxima">${textoHtmlSeguro(b.etiqueta)}</span>` : '') +
             `<br>${(c.convidados || []).length} convidado(s) · ${(c.fornecedores || []).length} fornecedor(es) · ${(c.despesas || []).length} despesa(s)`;
           const btn = document.createElement('button');
           btn.textContent = 'Restaurar';
@@ -6746,8 +6857,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       return Number.isFinite(n) && n > 0 ? Math.round((n + Number.EPSILON) * 100) : 0;
     }
     function escaparRelatorioPagamento(valor) {
-      return String(valor == null ? '' : valor).replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      return textoHtmlSeguro(valor);
     }
     function coletarPagamentosDetalhados() {
       const linhas = [];
@@ -6999,7 +7109,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         });
       } catch (e) {
         console.warn('Gráfico de pagadores falhou:', e);
-        if (chartPagadoresInst) { try { chartPagadoresInst.destroy(); } catch (_) {} chartPagadoresInst = null; }
+        if (chartPagadoresInst) { try { chartPagadoresInst.destroy(); } catch (erro) { console.warn('Gráfico anterior não pôde ser descartado:', erro); } chartPagadoresInst = null; }
         canvas.style.display = 'none';
         if (vazio) vazio.style.display = 'block';
       }
@@ -7254,7 +7364,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         });
       } catch (e) {
         // Qualquer falha do Chart.js NÃO pode derrubar o sistema.
-        if (chartFornecedoresInst) { try { chartFornecedoresInst.destroy(); } catch (_) {} chartFornecedoresInst = null; }
+        if (chartFornecedoresInst) { try { chartFornecedoresInst.destroy(); } catch (erro) { console.warn('Gráfico anterior não pôde ser descartado:', erro); } chartFornecedoresInst = null; }
         canvas.style.display = 'none';
         if (vazio) { vazio.style.display = 'block'; vazio.textContent = 'Não foi possível gerar o gráfico de fornecedores.'; }
       }
@@ -7309,7 +7419,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           }
         });
       } catch (e) {
-        if (chartDespesasInst) { try { chartDespesasInst.destroy(); } catch (_) {} chartDespesasInst = null; }
+        if (chartDespesasInst) { try { chartDespesasInst.destroy(); } catch (erro) { console.warn('Gráfico anterior não pôde ser descartado:', erro); } chartDespesasInst = null; }
         canvas.style.display = 'none';
         if (vazio) { vazio.style.display = 'block'; vazio.textContent = 'Não foi possível gerar o gráfico de despesas.'; }
       }
@@ -7544,8 +7654,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         lista.innerHTML = '<p style="color:#777;">Nenhum compromisso para os filtros selecionados.</p>';
         return;
       }
-      const esc = v => String(v === undefined || v === null ? '' : v)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const esc = textoHtmlSeguro; // fonte única de escape HTML
       const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
       lista.innerHTML = itens.map(({ c, indice }) => {
         const dt = dataCompromissoParaDate(c);
@@ -7603,7 +7712,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         (porDia[dt.getDate()] = porDia[dt.getDate()] || []).push({ c, indice });
       });
       const nomeMes = primeiro.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
-      const esc = v => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const esc = v => textoHtmlSeguro(v || ''); // fonte única de escape HTML
       const hoje = new Date();
       const ehMesAtual = hoje.getFullYear() === ano && hoje.getMonth() === mes;
 
@@ -7673,7 +7782,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           ? ` (${a.idade} anos)` : '';
         const corPagamento = (a.tipo === 'Criança' && pesoBuffetConfigurado('Criança', a.idade) === 0) ? '#888' : '#222';
         linha.innerHTML = `<div style="flex:1; color:${corPagamento};">
-            <strong>${a.nome}</strong> — ${a.parentesco || 'sem parentesco'} | ${a.tipo}${idadeTxt}
+            <strong>${textoHtmlSeguro(a.nome)}</strong> — ${textoHtmlSeguro(a.parentesco || 'sem parentesco')} | ${textoHtmlSeguro(a.tipo)}${idadeTxt}
           </div>`;
         const btnEditar = document.createElement('button');
         btnEditar.type = 'button';
@@ -7894,10 +8003,10 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const el = document.getElementById('resumoParentescoConvidado');
       if (!el) return;
       if (parentescoConvidadoAtual) {
-        const ladoTxt = parentescoConvidadoAtual.parenteDeQuem === 'Ambos'
-          ? 'dos dois'
-          : 'do(a) ' + parentescoConvidadoAtual.parenteDeQuem.toLowerCase();
-        el.innerHTML = `<strong>${parentescoConvidadoAtual.grau}</strong> ${ladoTxt}`;
+        // parenteDeQuem pode faltar em registros antigos/importados.
+        const deQuem = String(parentescoConvidadoAtual.parenteDeQuem || '').trim();
+        const ladoTxt = deQuem === 'Ambos' ? 'dos dois' : (deQuem ? 'do(a) ' + deQuem.toLowerCase() : '');
+        el.innerHTML = `<strong>${textoHtmlSeguro(parentescoConvidadoAtual.grau || 'Parentesco')}</strong> ${textoHtmlSeguro(ladoTxt)}`;
       } else {
         el.textContent = '(clique em "Definir parentesco" para informar)';
       }
@@ -7906,10 +8015,10 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const el = document.getElementById('resumoParentescoAcompanhante');
       if (!el) return;
       if (parentescoAcompanhanteAtual) {
-        const ladoTxt = parentescoAcompanhanteAtual.parenteDeQuem === 'Ambos'
-          ? 'dos dois'
-          : 'do(a) ' + parentescoAcompanhanteAtual.parenteDeQuem.toLowerCase();
-        el.innerHTML = `<strong>${parentescoAcompanhanteAtual.grau}</strong> ${ladoTxt}`;
+        // parenteDeQuem pode faltar em registros antigos/importados.
+        const deQuem = String(parentescoAcompanhanteAtual.parenteDeQuem || '').trim();
+        const ladoTxt = deQuem === 'Ambos' ? 'dos dois' : (deQuem ? 'do(a) ' + deQuem.toLowerCase() : '');
+        el.innerHTML = `<strong>${textoHtmlSeguro(parentescoAcompanhanteAtual.grau || 'Parentesco')}</strong> ${textoHtmlSeguro(ladoTxt)}`;
       } else {
         el.textContent = '(clique em "Definir parentesco" para informar)';
       }
@@ -8093,189 +8202,6 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         dados.padrinhos.splice(idx, 1);
       }
     }
-    function salvarConvidado() {
-      const nome = document.getElementById('nomeConvidado').value.trim();
-      const telefone = document.getElementById('telefoneConvidado').value.trim();
-      const email = document.getElementById('emailConvidado').value.trim();
-      const lado = document.getElementById('ladoConvidado').value;
-      const categoria = document.getElementById('categoriaConvidado').value;
-      // Acompanhantes agora são objetos. Salva uma cópia para evitar aliasing.
-      const acompanhantes = acompanhantesAtuais.map(a => ({...a}));
-      const status = document.getElementById('statusPresencaConvidado').value;
-      if (!nome) {
-        notificar('O nome do convidado é obrigatório');
-        return;
-      }
-      if (!categoria) {
-        notificar('Selecione a categoria do convidado.');
-        return;
-      }
-      // Idade: só é capturada se a categoria for "Crianças".
-      let idade = null;
-      if (categoria === 'Crianças') {
-        const idadeRaw = document.getElementById('idadeConvidado').value;
-        if (idadeRaw !== '') {
-          const idadeNum = Number(idadeRaw);
-          if (Number.isNaN(idadeNum) || idadeNum < 0 || idadeNum > 17) {
-            notificar('Idade da criança deve ser um número entre 0 e 17.');
-            return;
-          }
-          idade = idadeNum;
-        }
-      }
-      const obsConv = (document.getElementById('observacoesConvidado') || {}).value || '';
-      // Validação de parentesco para Família
-      if (categoria === 'Família' && (!parentescoConvidadoAtual || !parentescoConvidadoAtual.grau)) {
-        notificar('Por favor, informe o grau de parentesco para convidados da categoria "Família".');
-        return;
-      }
-      // ===== Item 8°: modo lista de espera =====
-      // Quando modoListaEspera é true, salva em dados.listaEspera (com mesma
-      // estrutura do convidado). Não dispara sincronização de padrinho nem
-      // recálculo de buffet — só vira convidado oficial quando for promovido.
-      if (modoListaEspera) {
-        const registroEsp = {
-          id: (listaEsperaEmEdicao !== null && dados.listaEspera[listaEsperaEmEdicao] && dados.listaEspera[listaEsperaEmEdicao].id)
-                ? dados.listaEspera[listaEsperaEmEdicao].id : novoIdPessoa(),
-          nome, telefone, email, lado, categoria, acompanhantes, status,
-          observacoes: obsConv
-        };
-        if (idade !== null) registroEsp.idade = idade;
-        if (categoria === 'Família' && parentescoConvidadoAtual) {
-          registroEsp.parentescoNoivo = {...parentescoConvidadoAtual};
-        }
-        // Valida duplicidade DENTRO da própria lista de espera (não cruza com convidados)
-        const nomeNormEsp = nome.toLowerCase();
-        const jaExisteEsp = dados.listaEspera.some((c, i) =>
-          i !== listaEsperaEmEdicao && (c.nome || '').trim().toLowerCase() === nomeNormEsp
-        );
-        if (jaExisteEsp) {
-          notificar('Já existe alguém com este nome na lista de espera.');
-          return;
-        }
-        if (listaEsperaEmEdicao !== null) {
-          dados.listaEspera[listaEsperaEmEdicao] = registroEsp;
-        } else {
-          dados.listaEspera.push(registroEsp);
-        }
-        salvarDados();
-        // Reseta o modo e fecha
-        modoListaEspera = false;
-        listaEsperaEmEdicao = null;
-        // Restaura título do modal
-        const h3 = document.querySelector('#modalFormConvidado h3');
-        if (h3) h3.textContent = 'Novo Convidado';
-        // Fecha o modal SEM passar pela confirmação de mudanças (já salvou)
-        delete snapshotModal['modalFormConvidado'];
-        const el = document.getElementById('modalFormConvidado');
-        if (el) {
-          el.style.display = 'none';
-          el.classList.remove('modal-empilhado');
-        }
-        listarListaEsperaResumo();
-        atualizarListagensModaisListaEspera();
-        return;
-      }
-      // ===== Fluxo normal: salva em dados.convidados =====
-      // Bug-fix: bloqueia duplicidade de nome. Convidados são identificados
-      // por nome nas mesas (vínculo mesa-convidado), então dois "João" iguais
-      // quebrariam o mapa. Compara em minúsculas para pegar variações de caixa.
-      // Ignora o próprio registro quando está em edição.
-      const nomeNormalizado = nome.toLowerCase();
-      const jaExiste = dados.convidados.some((c, i) =>
-        i !== convidadoEmEdicao && (c.nome || '').trim().toLowerCase() === nomeNormalizado
-      );
-      if (jaExiste) {
-        notificar('Já existe um convidado com este nome ("' + nome + '"). Para diferenciar, acrescente um sobrenome ou apelido (ex: "João Silva" e "João Pereira"), pois o sistema usa o nome como identificador único nas mesas.');
-        return;
-      }
-      // Idade: para o fluxo normal de convidado, se é Crianças, idade é obrigatória.
-      // (No modo lista de espera já é leniente — pode ser informada depois.)
-      if (categoria === 'Crianças' && idade === null) {
-        notificar('Informe a idade da criança (necessária para o cálculo do buffet).');
-        return;
-      }
-      const observacoes = obsConv;
-      const registro = {
-        id: (convidadoEmEdicao !== null && dados.convidados[convidadoEmEdicao] && dados.convidados[convidadoEmEdicao].id)
-              ? dados.convidados[convidadoEmEdicao].id : novoIdPessoa(),
-        nome, telefone, email, lado, categoria, acompanhantes, status, observacoes
-      };
-      if (idade !== null) registro.idade = idade;
-      // Salva parentesco com noivo(a) se categoria é Família
-      if (categoria === 'Família' && parentescoConvidadoAtual) {
-        registro.parentescoNoivo = {...parentescoConvidadoAtual};
-      }
-      if (convidadoEmEdicao !== null) {
-        const nomeAntigo = dados.convidados[convidadoEmEdicao].nome;
-        dados.convidados[convidadoEmEdicao] = registro;
-        // Se o nome mudou, atualiza o convidado em todas as mesas onde ele
-        // estiver sentado, para não deixar referência órfã nas cadeiras.
-        if (nomeAntigo !== nome) {
-          dados.mesas.forEach(m => {
-            if (Array.isArray(m.assentos)) {
-              m.assentos = m.assentos.map(a => a === nomeAntigo ? nome : a);
-            }
-          });
-        }
-      } else {
-        dados.convidados.push(registro);
-      }
-      // ===== Sincronização Convidado <-> Padrinho =====
-      // Se a categoria é "Padrinhos" ou "Madrinhas", cria registro automático
-      // em dados.padrinhos (idempotente — não duplica se já existe).
-      const papelAuto = categoria === 'Padrinhos' ? 'Padrinho' :
-                        categoria === 'Madrinhas' ? 'Madrinha' : null;
-      if (papelAuto) {
-        sincronizarPadrinhoAuto(nome, papelAuto, lado, telefone);
-      }
-      // Se está editando e a categoria DEIXOU de ser Padrinhos/Madrinhas,
-      // tenta remover o padrinho auto-criado (só se intocado).
-      if (convidadoEmEdicao !== null && !papelAuto) {
-        removerPadrinhoAutoSeIntocado(nome);
-      }
-      // Sincroniza acompanhantes marcados como padrinho/madrinha
-      acompanhantes.forEach(a => {
-        if (a && a.papelPadrinho) {
-          sincronizarPadrinhoAuto(a.nome, a.papelPadrinho, lado, '');
-        }
-      });
-      // Bug-fix: recalcula automaticamente todos os fornecedores Buffet salvos,
-      // já que o número de pagantes pode ter mudado.
-      recalcularBuffetsSalvos();
-      salvarDados();
-      listarConvidados();
-      listarMesas();
-      listarFornecedores();
-      if (typeof listarPadrinhos === 'function') listarPadrinhos();
-      const editandoConvidado = convidadoEmEdicao !== null;
-      const ladoSalvo = lado; // preserva o lado antes de limpar o formulário
-      const origem = origemListaConvidado; // captura antes de fechar (fecharModal a limpa)
-      limparFormularioConvidado();
-      // Fecha o modal SEM disparar o aviso de "alterações não salvas"
-      // (acabamos de salvar; o snapshot ficou desatualizado pela limpeza).
-      delete snapshotModal['modalFormConvidado'];
-      fecharModal('modalFormConvidado');
-      // Se a edição veio de uma lista de convidados, reabre essa lista (no lado
-      // onde o convidado está agora) em vez de voltar ao painel inicial.
-      if (origem) {
-        if (ladoSalvo === 'Noivo') {
-          listarConvidadosPorLado('Noivo', 'conteudoListaConvidadosNoivo');
-          abrirModal('modalListaConvidadosNoivo');
-        } else {
-          listarConvidadosPorLado('Noiva', 'conteudoListaConvidadosNoiva');
-          abrirModal('modalListaConvidadosNoiva');
-        }
-      }
-      // Se o formulário de fornecedor estiver aberto e a categoria selecionada for Buffet,
-      // atualiza os valores de Buffet com base na nova contagem de convidados. Isso mantém
-      // o campo Total a pagar em sincronia enquanto novos convidados são cadastrados.
-      const formFornecedor = document.getElementById('formFornecedor');
-      if (formFornecedor && formFornecedor.style.display === 'block' && document.getElementById('categoriaFornecedor').value === 'Buffet') {
-        atualizarValoresBuffet();
-      }
-      notificar(editandoConvidado ? 'Convidado atualizado com sucesso' : 'Convidado adicionado com sucesso');
-    }
     // Filtro ativo da lista de convidados
     // Lado padrão: 'Noiva' (sempre mostra um lado por vez, não há "todos")
     let filtroConvidados = { lado: 'Noiva', categoria: '', status: '', busca: '', convite: '' };
@@ -8303,152 +8229,6 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     function situacaoConvite(c) {
       if (!c.conviteEnviadoEm) return 'nao-enviado';
       return (c.status === 'Confirmado' || c.status === 'Não vai') ? 'respondido' : 'sem-resposta';
-    }
-    function listarConvidados() {
-      const lista = document.getElementById('listaConvidados');
-      lista.innerHTML = '';
-
-      // ----- Botões de Lado: Noiva | Noivo (sempre filtrado por um lado) -----
-      const totalNoiva = dados.convidados.filter(c => c.lado === 'Noiva').length;
-      const totalNoivo = dados.convidados.filter(c => c.lado === 'Noivo').length;
-      const barraLados = document.createElement('div');
-      barraLados.style.cssText = 'display:flex; gap:0.5rem; margin-bottom:0.75rem;';
-      const ladoAtual = filtroConvidados.lado || 'Noiva';
-      barraLados.innerHTML =
-        `<button class="${ladoAtual==='Noiva' ? 'btn-primary' : 'btn-secondary'}" onclick="filtrarLadoConvidados('Noiva')">Lista Noiva (${totalNoiva})</button>` +
-        `<button class="${ladoAtual==='Noivo' ? 'btn-primary' : 'btn-secondary'}" onclick="filtrarLadoConvidados('Noivo')">Lista Noivo (${totalNoivo})</button>`;
-      lista.appendChild(barraLados);
-
-      // ----- Barra de filtros (busca, categoria, status) -----
-      const barraFiltro = document.createElement('div');
-      barraFiltro.className = 'barra-filtro';
-      barraFiltro.innerHTML =
-        '<input type="text" id="buscaConvidado" placeholder="Buscar por nome..." style="flex:1; min-width:160px;" oninput="aplicarFiltroConvidados()">' +
-        '<select id="filtroCategoriaConvidado" onchange="aplicarFiltroConvidados()">' +
-          '<option value="">Todas as categorias</option>' +
-          CONFIG_SISTEMA.convidados.categorias.map(c => `<option value="${c}">${c}</option>`).join('') +
-        '</select>' +
-        '<select id="filtroStatusConvidado" onchange="aplicarFiltroConvidados()">' +
-          '<option value="">Todos os status</option>' +
-          CONFIG_SISTEMA.convidados.statusConfirmacao.map(s => `<option value="${s}">${s}</option>`).join('') +
-        '</select>' +
-        '<select id="filtroConviteConvidado" onchange="aplicarFiltroConvidados()">' +
-          '<option value="">Convite: todos</option>' +
-          '<option value="nao-enviado">Sem convite</option>' +
-          '<option value="sem-resposta">Enviado, sem resposta</option>' +
-          '<option value="respondido">Respondido</option>' +
-        '</select>' +
-        '<button class="btn-secondary" onclick="limparFiltroConvidados()">Limpar filtro</button>';
-      lista.appendChild(barraFiltro);
-      document.getElementById('filtroCategoriaConvidado').value = filtroConvidados.categoria;
-      document.getElementById('filtroStatusConvidado').value = filtroConvidados.status;
-      document.getElementById('filtroConviteConvidado').value = filtroConvidados.convite || '';
-      const buscaInputEl = document.getElementById('buscaConvidado');
-      if (buscaInputEl) buscaInputEl.value = filtroConvidados.busca || '';
-
-      // Contador de convites do lado atual: quanto falta enviar e cobrar
-      const doLadoAtual = dados.convidados.filter(c => c.lado === ladoAtual);
-      const semConvite = doLadoAtual.filter(c => situacaoConvite(c) === 'nao-enviado').length;
-      const semResposta = doLadoAtual.filter(c => situacaoConvite(c) === 'sem-resposta').length;
-      const resumoConvites = document.createElement('div');
-      resumoConvites.style.cssText = 'font-size:0.85rem; color:#6b5a42; margin:-0.25rem 0 0.6rem;';
-      resumoConvites.textContent = `Convites (lado ${ladoAtual}): ${semConvite} sem convite · ${semResposta} enviado(s) aguardando resposta`;
-      lista.appendChild(resumoConvites);
-
-      if (dados.convidados.length === 0) {
-        const p = document.createElement('p');
-        p.textContent = 'Nenhum convidado cadastrado.';
-        lista.appendChild(p);
-        return;
-      }
-      let algumExibido = false;
-      dados.convidados.forEach((c, index) => {
-        // aplica filtros
-        if (filtroConvidados.lado && c.lado !== filtroConvidados.lado) return;
-        if (filtroConvidados.categoria && c.categoria !== filtroConvidados.categoria) return;
-        if (filtroConvidados.status && c.status !== filtroConvidados.status) return;
-        if (filtroConvidados.convite && situacaoConvite(c) !== filtroConvidados.convite) return;
-        // Busca textual: nome do titular OU nome de qualquer acompanhante
-        if (filtroConvidados.busca) {
-          const termo = filtroConvidados.busca;
-          let achou = (c.nome || '').toLowerCase().includes(termo);
-          if (!achou && Array.isArray(c.acompanhantes)) {
-            achou = c.acompanhantes.some(a => (a.nome || '').toLowerCase().includes(termo));
-          }
-          if (!achou) return;
-        }
-        algumExibido = true;
-        const div = document.createElement('div');
-        // Usa a classe utilitária para padronizar estilo dos itens de lista
-        div.className = 'item-lista';
-        // Mostra idade e indicador de pagante para crianças
-        let infoCrianca = '';
-        if (c.categoria === 'Crianças' && c.idade !== undefined && c.idade !== null) {
-          const paga = pesoBuffetConfigurado('Criança', c.idade) > 0;
-          const rotuloBuffet = rotuloBuffetConfigurado('Criança', c.idade);
-          infoCrianca = ` — ${c.idade} anos ` +
-            (paga ? `<span class="etiqueta-venc proxima">${rotuloBuffet}</span>`
-                  : `<span class="etiqueta-venc pago">${rotuloBuffet}</span>`);
-        }
-        // Contagem de acompanhantes (estrutura nova: array; antiga: número)
-        const qtdAcomp = Array.isArray(c.acompanhantes) ? c.acompanhantes.length
-                       : (Number(c.acompanhantes) || 0);
-        let detAcomp = '';
-        if (Array.isArray(c.acompanhantes) && c.acompanhantes.length > 0) {
-          const nomes = c.acompanhantes.map(a => {
-            const tag = a.tipo === 'Criança' ? ` (criança${a.idade !== undefined ? ' ' + a.idade + 'a' : ''})` : '';
-            return a.nome + tag;
-          }).join(', ');
-          detAcomp = `<br><small style="color:#666;">→ ${nomes}</small>`;
-        }
-        // Observações/restrições alimentares: destaque amarelo se houver
-        let obsHtml = '';
-        if (c.observacoes && c.observacoes.trim()) {
-          obsHtml = `<br><span style="background:#fff8e1; padding:0.1rem 0.4rem; border-radius:3px; font-size:0.85rem; color:#7d6608;">⚠ ${c.observacoes}</span>`;
-        }
-        const acompStr = qtdAcomp > 0 ? `Acompanhantes: ${qtdAcomp} | ` : '';
-        const badgeConvite = c.conviteEnviadoEm
-          ? `<span class="etiqueta-venc pago">✉ enviado em ${c.conviteEnviadoEm}</span>`
-          : `<span class="etiqueta-venc proxima">✉ sem convite</span>`;
-        div.innerHTML = `<strong>#${index + 1} — ${c.nome}</strong> - ${c.categoria}${infoCrianca} - Lado: ${c.lado}<br>` +
-          `${acompStr}Status: ${c.status} ${badgeConvite}${detAcomp}${obsHtml}`;
-        const btnEditar = document.createElement('button');
-        btnEditar.textContent = 'Editar';
-        btnEditar.className = 'btn-primary btn-pequeno';
-        btnEditar.style.marginLeft = '0.5rem';
-        btnEditar.onclick = () => editarConvidado(index);
-        const btnExcluir = document.createElement('button');
-        btnExcluir.textContent = 'Excluir';
-        btnExcluir.className = 'btn-danger btn-pequeno';
-        btnExcluir.style.marginLeft = '0.5rem';
-        btnExcluir.onclick = () => {
-          if (confirm('Deseja excluir este convidado?')) {
-            const nomeExcluido = c.nome;
-            dados.convidados.splice(index, 1);
-            // libera a cadeira que esse convidado ocupava em qualquer mesa
-            dados.mesas.forEach(m => {
-              if (Array.isArray(m.assentos)) {
-                m.assentos = m.assentos.map(a => a === nomeExcluido ? null : a);
-              }
-            });
-            // Bug-fix: recalcula buffets — agora há menos pagantes.
-            recalcularBuffetsSalvos();
-            salvarDados();
-            listarConvidados();
-            listarMesas();
-            listarFornecedores();
-          }
-        };
-        div.appendChild(btnEditar);
-        const mais=document.createElement('details');mais.className='ux-mais';
-        const resumo=document.createElement('summary');resumo.textContent='Mais ações';mais.append(resumo,btnExcluir);div.appendChild(mais);
-        lista.appendChild(div);
-      });
-      if (!algumExibido) {
-        const p = document.createElement('p');
-        p.textContent = 'Nenhum convidado corresponde ao filtro selecionado.';
-        lista.appendChild(p);
-      }
     }
     // ===== Mesas =====
     // Garante que toda mesa tenha a estrutura nova (formato + assentos).
@@ -8846,7 +8626,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           selectMover.innerHTML = '<option value="">Mover para outra mesa...</option>' +
             outrasMesas.map(o => {
               const livres = o.m.assentos.filter(a => a === null).length;
-              return `<option value="${o.i}">${o.m.nome} (${livres} livre(s))</option>`;
+              return `<option value="${o.i}">${textoHtmlSeguro(o.m.nome)} (${livres} livre(s))</option>`;
             }).join('');
           menu.appendChild(selectMover);
           const btnMover = document.createElement('button');
@@ -8919,7 +8699,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const lista = candidatos.map((f, i) => {
         const total = Number(f.valorContratado) || 0;
         return `<div style="margin-top:0.3rem;">
-          <strong>${f.nome}</strong> — Valor total: ${formatarMoeda(total)}
+          <strong>${textoHtmlSeguro(f.nome)}</strong> — Valor total: ${formatarMoeda(total)}
           <button class="btn-secondary btn-pequeno" style="margin-left:0.5rem;"
                   onclick="importarFornecedorNaDespesa(${dados.fornecedores.indexOf(f)})">Importar dados</button>
         </div>`;
@@ -8936,7 +8716,6 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       if (!f) return;
       document.getElementById('descricaoDespesa').value = f.nome || '';
       const elPrev = document.getElementById('valorPrevistoDespesa');
-      const elContr = document.getElementById('valorContratadoDespesa');
       if (elPrev && !elPrev.value) preencherCampoMoeda('valorPrevistoDespesa', f.valorContratado);
       preencherCampoMoeda('valorContratadoDespesa', f.valorContratado);
 
@@ -9025,7 +8804,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const ordenados = [...(dados.fornecedores || [])]
         .sort((a, b) => (a.nome || '').localeCompare(b.nome || '', CONFIG_SISTEMA.geral.idioma));
       sel.innerHTML = '<option value="">— Nenhum —</option>' +
-        ordenados.map(f => `<option value="${f.id}">${f.nome} (${f.categoria})</option>`).join('');
+        ordenados.map(f => `<option value="${textoHtmlSeguro(f.id)}">${textoHtmlSeguro(f.nome)} (${textoHtmlSeguro(f.categoria)})</option>`).join('');
       sel.value = idSelecionado || '';
     }
 
@@ -9552,7 +9331,6 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         else if (parcial) selo = ' <span class="etiqueta-venc parcial-azul">Pagamento parcial</span>';
         // "Status: ..." só quando NÃO há selo de pagamento (pago/parcial já
         // são mostrados pelo selo). Evita repetir "Pago" no mesmo card.
-        const mostraStatus = !quitada && !parcial;
         div.classList.add('ux-financeiro');
         div.innerHTML = `<div class="ux-fin-nome"><strong>${textoHtmlSeguro(d.descricao)}</strong><small>#${d.codigo || index+1} · ${textoHtmlSeguro(d.categoria)}</small>${selo}</div>` +
           `<div class="ux-fin-num"><small>Contratado</small><strong>${formatarMoeda(contrato)}</strong></div>` +
@@ -9642,6 +9420,10 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
 
     function calcularTotalDevidoDespesaRapida(despesa) {
       if (!despesa) return 0;
+      // Contrato cancelado não gera dívida: o comprometido passa a ser apenas o
+      // que já foi efetivamente pago (sinal, multa). Antes, o valor integral do
+      // contrato cancelado aparecia como "pendente" em todo o sistema.
+      if (/cancel/i.test(String(despesa.status || ''))) return calcularTotalPagoDespesaRapida(despesa);
       const contratado = numeroFinanceiroPagamentoRapido(despesa.valorContratado);
       const parcelado = (Array.isArray(despesa.parcelas) ? despesa.parcelas : [])
         .filter(parcela => parcela && !parcela.cancelada)
@@ -10076,8 +9858,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
 
     function blocoFornecedorContratoDespesa(d) {
       if (!d) return '';
-      const esc = v => String(v === undefined || v === null ? '' : v)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const esc = textoHtmlSeguro; // fonte única de escape HTML
       const f = d.idFornecedor
         ? (dados.fornecedores || []).find(x => x && x.id === d.idFornecedor)
         : null;
@@ -10308,13 +10089,13 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           const qtdAcomp = acompArr.length;
           let obsHtml = '';
           if (c.observacoes && String(c.observacoes).trim()) {
-            obsHtml = `<br><span style="background:#fff8e1; padding:0.1rem 0.4rem; border-radius:3px; font-size:0.85rem; color:#7d6608;">⚠ ${c.observacoes}</span>`;
+            obsHtml = `<br><span style="background:#fff8e1; padding:0.1rem 0.4rem; border-radius:3px; font-size:0.85rem; color:#7d6608;">⚠ ${textoHtmlSeguro(c.observacoes)}</span>`;
           }
           const infoAcomp = qtdAcomp > 0 ? ` <span style="color:#777; font-size:0.85rem;">— ${qtdAcomp} acompanhante(s)</span>` : '';
           // Lista de espera não exibe status de presença (ainda não é convidado).
           const sum = document.createElement('summary');
           sum.className = 'sumario-convidado';
-          sum.innerHTML = `<strong>#${contador} — ${c.nome}</strong>${infoAcomp}${obsHtml}`;
+          sum.innerHTML = `<strong>#${contador} — ${textoHtmlSeguro(c.nome)}</strong>${infoAcomp}${obsHtml}`;
           det.appendChild(sum);
           if (qtdAcomp > 0) {
             const listaAc = document.createElement('div');
@@ -10322,10 +10103,10 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
             listaAc.innerHTML = acompArr.map((a, i) => {
               const nomeA = a && a.nome ? a.nome : `Acompanhante ${i + 1}`;
               const partes = [];
-              if (a && a.parentesco) partes.push(a.parentesco);
-              if (a && a.papelPadrinho) partes.push(a.papelPadrinho.toLowerCase());
+              if (a && a.parentesco) partes.push(textoHtmlSeguro(a.parentesco));
+              if (a && a.papelPadrinho) partes.push(textoHtmlSeguro(a.papelPadrinho.toLowerCase()));
               const sufixo = partes.length ? ` — <em>${partes.join(', ')}</em>` : '';
-              return `<div>• <strong>${nomeA}</strong>${sufixo}</div>`;
+              return `<div>• <strong>${textoHtmlSeguro(nomeA)}</strong>${sufixo}</div>`;
             }).join('');
             det.appendChild(listaAc);
           }
@@ -10481,9 +10262,9 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           const idadeTxt = semIdadeC ? '?' : `${idade} ano(s)`;
           let obsHtml = '';
           if (c.observacoes && c.observacoes.trim()) {
-            obsHtml = `<br><span style="background:#fff8e1; padding:0.1rem 0.4rem; border-radius:3px; font-size:0.85rem; color:#7d6608;">⚠ ${c.observacoes}</span>`;
+            obsHtml = `<br><span style="background:#fff8e1; padding:0.1rem 0.4rem; border-radius:3px; font-size:0.85rem; color:#7d6608;">⚠ ${textoHtmlSeguro(c.observacoes)}</span>`;
           }
-          div.innerHTML = `<strong>${c.nome}</strong> — ${idadeTxt} ${etiqueta}${obsHtml}`;
+          div.innerHTML = `<strong>${textoHtmlSeguro(c.nome)}</strong> — ${textoHtmlSeguro(idadeTxt)} ${etiqueta}${obsHtml}`;
           cont.appendChild(div);
         });
       }
@@ -10726,18 +10507,18 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         const div = document.createElement('div');
         div.className = 'item-lista';
         const ordem = (p.ordemEntrada !== null && p.ordemEntrada !== undefined && p.ordemEntrada !== '') ? `${p.ordemEntrada}º ` : '';
-        let html = `<strong>${ordem}${p.nome}</strong> — ${p.papel} (lado: ${p.lado}) | Status: ${p.status}`;
+        let html = `<strong>${ordem}${textoHtmlSeguro(p.nome)}</strong> — ${textoHtmlSeguro(p.papel)} (lado: ${textoHtmlSeguro(p.lado)}) | Status: ${textoHtmlSeguro(p.status)}`;
         if (p.entraCom) {
-          html += ` <span class="etiqueta-venc proxima" style="background:var(--cor-primaria); color:#fff;">♥ entra com ${p.entraCom}</span>`;
+          html += ` <span class="etiqueta-venc proxima" style="background:var(--cor-primaria); color:#fff;">♥ entra com ${textoHtmlSeguro(p.entraCom)}</span>`;
         }
         const linhas = [];
-        if (p.telefone) linhas.push(`Tel: ${p.telefone}`);
-        if (p.corTraje) linhas.push(`Traje: ${p.corTraje}`);
+        if (p.telefone) linhas.push(`Tel: ${textoHtmlSeguro(p.telefone)}`);
+        if (p.corTraje) linhas.push(`Traje: ${textoHtmlSeguro(p.corTraje)}`);
         if (linhas.length) html += `<br>${linhas.join(' | ')}`;
         if (p.presente || p.statusPresente) {
           html += `<br>Presente: ${p.presente || '—'}${p.statusPresente ? ' (' + p.statusPresente + ')' : ''}`;
         }
-        if (p.observacoes) html += `<br><em>Obs.: ${p.observacoes}</em>`;
+        if (p.observacoes) html += `<br><em>Obs.: ${textoHtmlSeguro(p.observacoes)}</em>`;
         div.innerHTML = html;
         const btnEditar = document.createElement('button');
         btnEditar.textContent = 'Editar';
@@ -11307,7 +11088,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         '<span>Filtrar:</span>' +
         '<select id="filtroCategoriaFornecedor" onchange="aplicarFiltroFornecedores()">' +
           '<option value="">Todas as categorias</option>' +
-          categorias.map(c => `<option value="${c}">${c}</option>`).join('') +
+          categorias.map(c => `<option value="${textoHtmlSeguro(c)}">${textoHtmlSeguro(c)}</option>`).join('') +
         '</select>' +
         '<select id="filtroStatusFornecedorLista" onchange="aplicarFiltroFornecedores()">' +
           '<option value="">Todos os status</option>' +
@@ -11361,11 +11142,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         }
         if (f.responsavel) html += `<br>Responsável: ${textoHtmlSeguro(f.responsavel)}`;
         if (f.telefone) html += ` | Telefone: ${textoHtmlSeguro(f.telefone)}`;
-        if (f.whatsapp) html += ` | WhatsApp: ${f.whatsapp}`;
+        if (f.whatsapp) html += ` | WhatsApp: ${textoHtmlSeguro(f.whatsapp)}`;
         if (f.email) html += `<br>E-mail: ${textoHtmlSeguro(f.email)}`;
-        if (f.contrato) html += `<br>Contrato: ${f.contrato}`;
-        if (f.linkContrato) html += ` | <a href="${f.linkContrato}" target="_blank" rel="noopener">Abrir contrato ↗</a>`;
-        if (f.dataAssinatura) html += ` | Assinado em: ${f.dataAssinatura}`;
+        if (f.contrato) html += `<br>Contrato: ${textoHtmlSeguro(f.contrato)}`;
+        if (urlSeguraContrato(f.linkContrato)) html += ` | <a href="${textoHtmlSeguro(urlSeguraContrato(f.linkContrato))}" target="_blank" rel="noopener noreferrer">Abrir contrato ↗</a>`;
+        if (f.dataAssinatura) html += ` | Assinado em: ${textoHtmlSeguro(f.dataAssinatura)}`;
         if (f.observacoes) html += `<br><em>Obs.: ${textoHtmlSeguro(f.observacoes)}</em>`;
         div.innerHTML = html;
         const btnEditar = document.createElement('button');
@@ -11414,44 +11195,6 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         lista.appendChild(p);
       }
     }
-// Calcula o equivalente de convidados pagantes para o cálculo do Buffet.
-// A regra configurada pode gerar pesos 0 (isento), parcial ou 1 (integral).
-// Crianças sem idade não são contadas.
-// Adultos (qualquer categoria diferente de "Crianças") pagam normalmente,
-// somando seus acompanhantes.
-function calcularConvidadosPagantes() {
-  let total = 0;
-  // Retorna o peso financeiro da pessoa no buffet.
-  function pagaBuffet(tipo, idade) {
-    return pesoBuffetConfigurado(tipo, idade);
-  }
-  if (Array.isArray(dados.convidados)) {
-    dados.convidados.forEach(c => {
-      if (!c) return;
-      // Quem marcou "Não vai" sai da soma do buffet (e seus acompanhantes também),
-      // para a estimativa refletir só quem realmente comparece.
-      if (c.status === 'Não vai') return;
-      // Conta o convidado titular
-      const tipoTitular = (c.categoria === 'Crianças') ? 'Criança' : 'Adulto';
-      total += pagaBuffet(tipoTitular, c.idade);
-      // Conta acompanhantes (estrutura nova: array; antiga: número)
-      if (Array.isArray(c.acompanhantes)) {
-        c.acompanhantes.forEach(a => {
-          total += pagaBuffet(a.tipo || 'Adulto', a.idade);
-        });
-      } else if (typeof c.acompanhantes === 'number') {
-        // Compat retroativa: assume adultos (paga inteiro)
-        total += c.acompanhantes;
-      }
-    });
-  }
-  // Inclui a família do casal (noivos + filhos), que não está na lista de
-  // convidados mas também é servida pelo buffet. Padrão: 2 noivos, 0 filhos.
-  const noivosBuffet = (dados.buffetNoivos !== undefined) ? Number(dados.buffetNoivos) : CONFIG_SISTEMA.convidados.familiaNoBuffet.noivosPadrao;
-  const filhosBuffet = (dados.buffetFilhos !== undefined) ? Number(dados.buffetFilhos) : CONFIG_SISTEMA.convidados.familiaNoBuffet.filhosPadrao;
-  total += (isNaN(noivosBuffet) ? 0 : noivosBuffet) + (isNaN(filhosBuffet) ? 0 : filhosBuffet);
-  return total;
-}
 
 // Bug-fix: ao mudar a lista de convidados, todos os fornecedores Buffet salvos
 // precisam ter o valorContratado recalculado (valor por pessoa × pagantes).
@@ -11681,40 +11424,6 @@ function gerarParcelamentoApagar() {
   renderizarParcelasApagar(lista);
   atualizarCalculoEntradaDespesa();
 }
-// Renderiza as linhas editáveis de parcela do bloco "A pagar".
-function renderizarParcelasApagar(lista) {
-  const cont = document.getElementById('apListaParcelas');
-  if (!cont) return;
-  cont.innerHTML = '';
-  const mods = CONFIG_SISTEMA.financeiro.modalidadesPagamento || [];
-  lista.forEach((p, i) => {
-    const bloco = document.createElement('div');
-    bloco.style.cssText = 'border:1px solid var(--cor-borda-suave); border-radius:6px; padding:0.6rem; margin-bottom:0.6rem;';
-    const sit = situacaoParcela(p);
-    const corSit = sit === 'Paga' ? '#2e7d32' : sit === 'Vencida' ? '#c0392b' :
-                   sit === 'Alterada manualmente' ? '#e0a800' : '#777';
-    const travada = parcelaBloqueada(p);
-    bloco.innerHTML =
-      `<strong style="display:block; margin-bottom:0.4rem;">${p.rotulo}` +
-        `<span style="float:right; font-weight:normal; font-size:0.78rem; color:${corSit};">${sit}` +
-        (p.fixada && sit !== 'Paga' ? ` <a href="#" onclick="apLiberarParcela(${i}); return false;" style="color:#777;">(liberar)</a>` : '') +
-        '</span></strong>' +
-      '<div class="linha-campo label-acima" style="flex-wrap:wrap;">' +
-        `<div class="form-group" style="flex:1; min-width:120px; margin-bottom:0.3rem;"><label>Valor</label><input type="text" id="apParcValor${i}" value="${p.valor > 0 ? formatarMoeda(p.valor) : ''}" inputmode="numeric" oninput="aplicarMascaraMoeda(this)" onblur="finalizarCampoMoeda(this); apAoEditarValorParcela(${i});"${travada && sit === 'Paga' ? ' readonly' : ''}></div>` +
-        `<div class="form-group" style="flex:1; min-width:120px; margin-bottom:0.3rem;"><label>Vencimento</label><input type="text" id="apParcVenc${i}" value="${p.vencimento || ''}" placeholder="dd/mm/aaaa" inputmode="numeric" oninput="aplicarMascaraData(this)" onblur="apAoEditarVencimento(${i});"></div>` +
-        `<div class="form-group" style="flex:1; min-width:120px; margin-bottom:0.3rem;"><label>Pago em</label><input type="text" id="apParcPag${i}" value="${p.pagamento || ''}" placeholder="dd/mm/aaaa" inputmode="numeric" oninput="aplicarMascaraData(this)"></div>` +
-      '</div>' +
-      '<div class="linha-campo label-acima" style="flex-wrap:wrap;">' +
-        `<div class="form-group" style="flex:1; min-width:150px; margin-bottom:0.3rem;"><label>Modalidade</label><select id="apParcMod${i}"><option value="">Selecione...</option>${mods.map(m => `<option ${m === p.modalidade ? 'selected' : ''}>${m}</option>`).join('')}</select></div>` +
-        `<div class="form-group" style="flex:1; min-width:150px; margin-bottom:0.3rem;"><label>Pago por</label><select id="apParcPagador${i}"><option value="">—</option><option ${p.pagador === 'Noiva' ? 'selected' : ''}>Noiva</option><option ${p.pagador === 'Noivo' ? 'selected' : ''}>Noivo</option><option value="Noiva/Noivo" ${p.pagador === 'Noiva/Noivo' ? 'selected' : ''}>Noiva/Noivo (meio a meio)</option></select></div>` +
-      '</div>';
-    cont.appendChild(bloco);
-  });
-  cont.dataset.qtd = lista.length;
-  cont.dataset.rotulos = JSON.stringify(lista.map(p => p.rotulo));
-  cont.dataset.fixadas = JSON.stringify(lista.map(p => !!p.fixada));
-  apMostrarResumoParcelas(lista);
-}
 
 // ---------- Fase 3a: ganchos de edição das parcelas ----------
 
@@ -11798,27 +11507,6 @@ function apAoEditarVencimento(i) {
   } else {
     apMostrarResumoParcelas(lista);
   }
-}
-// Lê as parcelas do bloco "A pagar" para salvar.
-function lerParcelasApagarDoForm() {
-  const cont = document.getElementById('apListaParcelas');
-  if (!cont) return [];
-  const qtd = Number(cont.dataset.qtd) || 0;
-  const rotulos = cont.dataset.rotulos ? JSON.parse(cont.dataset.rotulos) : [];
-  const fixadas = cont.dataset.fixadas ? JSON.parse(cont.dataset.fixadas) : [];
-  const parcelas = [];
-  for (let i = 0; i < qtd; i++) {
-    parcelas.push({
-      rotulo: rotulos[i] || `Parcela ${i + 1}`,
-      fixada: !!fixadas[i],
-      valor: moedaParaNumero((document.getElementById(`apParcValor${i}`) || {}).value) || 0,
-      vencimento: (document.getElementById(`apParcVenc${i}`) || {}).value || '',
-      pagamento: (document.getElementById(`apParcPag${i}`) || {}).value || '',
-      modalidade: (document.getElementById(`apParcMod${i}`) || {}).value || '',
-      pagador: (document.getElementById(`apParcPagador${i}`) || {}).value || ''
-    });
-  }
-  return parcelas;
 }
 
 function gerarParcelamentoDespesa() {
@@ -11972,20 +11660,6 @@ function detectarVencimentosDuplicados(parcelas) {
     .map(k => ({ mes: k.split('-')[1] + '/' + k.split('-')[0], parcelas: porMes[k] }));
 }
 
-// Etiqueta de situação de cada parcela (item 13 da especificação).
-function situacaoParcela(p, hojeISO) {
-  if (!p) return 'Cancelada';
-  const temPag = p.pagamento && typeof dataValida === 'function' && dataValida(p.pagamento);
-  if (temPag) return 'Paga';
-  if (p.vencimento && typeof dataValida === 'function' && dataValida(p.vencimento)) {
-    const [d, m, a] = p.vencimento.split('/').map(Number);
-    const venc = new Date(a, m - 1, d);
-    const hoje = hojeISO ? new Date(hojeISO) : new Date();
-    hoje.setHours(0, 0, 0, 0);
-    if (venc < hoje) return 'Vencida';
-  }
-  return p.fixada ? 'Alterada manualmente' : 'Automática';
-}
 
 function aoMudarModalidadeDespesa() {
   // O parcelamento fica sempre visível (como era no fornecedor). A modalidade
@@ -12544,26 +12218,6 @@ function atualizarValoresBuffet() {
              '_' + Math.random().toString(36).slice(2, 7);
     }
 
-    // Executa a migração uma única vez, sempre depois de um backup completo.
-    // Sem backup gravado, a migração é adiada para o próximo carregamento.
-    async function migrarEstrutura() {
-      if ((Number(dados._schemaVersion) || 0) >= SCHEMA_VERSAO) return false;
-      const backupOk = await fazerBackupAutomatico(true, 'pré-migração v' + SCHEMA_VERSAO);
-      if (!backupOk) {
-        console.warn('Migração adiada: o backup prévio não pôde ser gravado.');
-        return false;
-      }
-      if (!aplicarMigracaoEstrutura()) return false;
-      if (supabaseClient && nuvemRowId) {
-        const { error } = await supabaseClient
-          .from('dados_casamento')
-          .update({ "Dados": dados })
-          .eq('id', nuvemRowId);
-        if (error) throw error;
-      }
-      console.info('Estrutura de dados migrada para a versão ' + SCHEMA_VERSAO + '.');
-      return true;
-    }
 
     function mostrarAvisoDivergenciaLocalFesta() {
       const box = document.getElementById('avisoMigracaoLocalFesta');
@@ -12736,8 +12390,7 @@ function atualizarValoresBuffet() {
     function abrirDiagnosticoPessoas() {
       const r = diagnosticarPessoas();
       ultimoDiagnosticoPessoas = r;
-      const esc = (v) => String(v === undefined || v === null ? '' : v)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const esc = textoHtmlSeguro; // fonte única de escape HTML
 
       const bloco = (titulo, gravidade, explicacao, itens, colunas) => {
         const cor = gravidade === 'alta' ? '#c0392b' : (gravidade === 'media' ? '#e0a800' : '#2e7d32');
@@ -12963,8 +12616,7 @@ function atualizarValoresBuffet() {
     function renderAssistenteUnificacao() {
       const conflitos = construirConflitosUnificacao();
       const plano = planoUnificacao();
-      const esc = v => String(v === undefined || v === null ? '' : v)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const esc = textoHtmlSeguro; // fonte única de escape HTML
 
       // ----- Impacto financeiro -----
       const imp = previewImpactoUnificacao();
@@ -13316,8 +12968,7 @@ function atualizarValoresBuffet() {
           'A fila usa parcelas em aberto com vencimento e compromissos com lembrete ativo.</p>';
         return;
       }
-      const esc = v => String(v === undefined || v === null ? '' : v)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const esc = textoHtmlSeguro; // fonte única de escape HTML
       const hoje = new Date(); hoje.setHours(0,0,0,0);
       let html = '<p style="font-size:0.88rem; color:#777;">' + itens.length + ' lembrete(s) na fila' +
         (cfg.ativo ? '' : ' — <strong style="color:#c0392b;">lembretes desativados nas configurações</strong>') + '.</p>';
@@ -13436,7 +13087,7 @@ function atualizarValoresBuffet() {
       const lista = (dados.fornecedores || []).slice()
         .sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'));
       sel.innerHTML = '<option value="">Selecione o fornecedor...</option>' +
-        lista.map(f => `<option value="${f.id}"${f.id === idSelecionado ? ' selected' : ''}>${f.nome}${f.categoria ? ' — ' + f.categoria : ''}</option>`).join('');
+        lista.map(f => `<option value="${textoHtmlSeguro(f.id)}"${f.id === idSelecionado ? ' selected' : ''}>${textoHtmlSeguro(f.nome)}${f.categoria ? ' — ' + textoHtmlSeguro(f.categoria) : ''}</option>`).join('');
     }
 
     function abrirFormularioCotacao() {
@@ -13562,8 +13213,7 @@ function atualizarValoresBuffet() {
         cont.innerHTML = '<p style="color:#777;">Nenhuma cotação registrada.</p>';
         return;
       }
-      const esc = v => String(v === undefined || v === null ? '' : v)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const esc = textoHtmlSeguro; // fonte única de escape HTML
       // Agrupa por categoria do fornecedor — é assim que se compara proposta.
       const porCat = {};
       lista.forEach((c, i) => {
@@ -13606,8 +13256,7 @@ function atualizarValoresBuffet() {
       if (!el) return;
       if (el.style.display !== 'none') { el.style.display = 'none'; return; }
       const lista = garantirCotacoes();
-      const esc = v => String(v === undefined || v === null ? '' : v)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const esc = textoHtmlSeguro; // fonte única de escape HTML
       const porCat = {};
       lista.forEach(c => {
         const cat = categoriaFornecedorPorId(c.idFornecedor);
@@ -13918,7 +13567,7 @@ function atualizarValoresBuffet() {
       ])).filter(c => !(Number(metas[c]) > 0))
         .sort((a, b) => a.localeCompare(b, CONFIG_SISTEMA.geral.idioma));
       sel.innerHTML = '<option value="">Selecione...</option>' +
-        uniao.map(c => `<option>${c}</option>`).join('');
+        uniao.map(c => `<option>${textoHtmlSeguro(c)}</option>`).join('');
       if (uniao.includes(valorAtualSel)) sel.value = valorAtualSel;
     }
     function adicionarMetaCategoria() {
@@ -14064,9 +13713,7 @@ function atualizarValoresBuffet() {
       if (!s.nomeNoivos) {
         if (!confirm('O nome dos noivos está vazio. Recomendo salvar o site antes de gerar.\n\nGerar mesmo assim?')) return;
       }
-      const esc = (t) => String(t == null ? '' : t)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
+      const esc = textoHtmlSeguro; // fonte única de escape HTML
       const nl2br = (t) => esc(t).replace(/\n/g, '<br>');
       const mapsLink = (q) => q ? ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(q)) : '';
 
@@ -14416,8 +14063,6 @@ blocoRsvp +
       const COR_AREIA = [233, 224, 209];
       const COR_TEXTO = [60, 46, 31];
       const COR_TEXTO_CLARO = [120, 120, 120];
-      const COR_SUCESSO = [122, 142, 92];
-      const COR_ERRO = [168, 90, 74];
 
       let y = margem;
 
@@ -15186,7 +14831,7 @@ blocoRsvp +
         const qtdAcomp = acompArr.length;
         let obsHtml = '';
         if (c.observacoes && String(c.observacoes).trim()) {
-          obsHtml = `<br><span style="background:#fff8e1; padding:0.1rem 0.4rem; border-radius:3px; font-size:0.85rem; color:#7d6608;">⚠ ${c.observacoes}</span>`;
+          obsHtml = `<br><span style="background:#fff8e1; padding:0.1rem 0.4rem; border-radius:3px; font-size:0.85rem; color:#7d6608;">⚠ ${textoHtmlSeguro(c.observacoes)}</span>`;
         }
         let infoCrianca = '';
         if (c.categoria === 'Crianças' && c.idade !== undefined && c.idade !== null) {
@@ -15201,7 +14846,7 @@ blocoRsvp +
           const dq = c.parentescoNoivo.parenteDeQuem === 'Ambos'
             ? 'dos dois'
             : 'do(a) ' + (c.parentescoNoivo.parenteDeQuem || '').toLowerCase();
-          infoParentTit = ` <span style="color:var(--cor-bronze); font-size:0.85rem;">(${c.parentescoNoivo.grau} ${dq})</span>`;
+          infoParentTit = ` <span style="color:var(--cor-bronze); font-size:0.85rem;">(${textoHtmlSeguro(c.parentescoNoivo.grau)} ${textoHtmlSeguro(dq)})</span>`;
         }
         const infoAcomp = qtdAcomp > 0 ? ` <span style="color:#777; font-size:0.85rem;">— ${qtdAcomp} acompanhante(s)</span>` : '';
         const sum = document.createElement('summary');
@@ -15209,7 +14854,7 @@ blocoRsvp +
         const badgeConviteM = c.conviteEnviadoEm
           ? ` <span class="etiqueta-venc pago">✉ ${c.conviteEnviadoEm}</span>`
           : ` <span class="etiqueta-venc proxima">✉ sem convite</span>`;
-        sum.innerHTML = `<strong>#${contadorLado} — ${c.nome}</strong>${infoCrianca}${infoParentTit}${infoAcomp} | Status: ${c.status}${badgeConviteM}${obsHtml}`;
+        sum.innerHTML = `<strong>#${contadorLado} — ${textoHtmlSeguro(c.nome)}</strong>${infoCrianca}${infoParentTit}${infoAcomp} | Status: ${textoHtmlSeguro(c.status)}${badgeConviteM}${obsHtml}`;
         det.appendChild(sum);
         // Bloco com acompanhantes — sempre visível
         if (qtdAcomp > 0) {
@@ -15219,19 +14864,19 @@ blocoRsvp +
             const nomeA = a && a.nome ? a.nome : `Acompanhante ${i + 1}`;
             const partes = [];
             if (a && a.parentesco && String(a.parentesco).trim()) {
-              partes.push(String(a.parentesco).trim());
+              partes.push(textoHtmlSeguro(String(a.parentesco).trim()));
             }
             if (a && a.parentescoNoivo && a.parentescoNoivo.grau) {
               const dq = a.parentescoNoivo.parenteDeQuem === 'Ambos'
                 ? 'dos dois'
                 : 'do(a) ' + (a.parentescoNoivo.parenteDeQuem || '').toLowerCase();
-              partes.push(`${a.parentescoNoivo.grau} ${dq}`);
+              partes.push(`${textoHtmlSeguro(a.parentescoNoivo.grau)} ${textoHtmlSeguro(dq)}`);
             }
             if (a && a.papelPadrinho) {
-              partes.push(a.papelPadrinho.toLowerCase());
+              partes.push(textoHtmlSeguro(a.papelPadrinho.toLowerCase()));
             }
             const sufixo = partes.length ? ` — <em>${partes.join(', ')}</em>` : '';
-            return `<div>• <strong>${nomeA}</strong>${sufixo}</div>`;
+            return `<div>• <strong>${textoHtmlSeguro(nomeA)}</strong>${sufixo}</div>`;
           }).join('');
           listaAc.innerHTML = itensAc;
           // ACOMPANHANTES FICAM FORA DO SUMMARY mas dentro do details — então
@@ -15436,7 +15081,7 @@ blocoRsvp +
           // Mostra par com indicação do lado do parceiro (se for outro lado)
           const sufixoP = ` (${p.papel})`;
           const sufixoParc = parceiro.lado !== lado ? ` (${parceiro.papel}, lado ${parceiro.lado})` : ` (${parceiro.papel})`;
-          div.innerHTML = `<strong>#${i + 1}</strong> — ${p.nome}${sufixoP} ♥ ${parceiro.nome}${sufixoParc}`;
+          div.innerHTML = `<strong>#${i + 1}</strong> — ${textoHtmlSeguro(p.nome)}${textoHtmlSeguro(sufixoP)} ♥ ${textoHtmlSeguro(parceiro.nome)}${textoHtmlSeguro(sufixoParc)}`;
           // Botão desfazer par
           const btnDesfazer = document.createElement('button');
           btnDesfazer.textContent = 'Desfazer par';
@@ -15477,7 +15122,7 @@ blocoRsvp +
           cb.value = padr.nome;
           label.appendChild(cb);
           const span = document.createElement('span');
-          span.innerHTML = `<strong>#${i + 1} — ${padr.nome}</strong> (${padr.papel})`;
+          span.innerHTML = `<strong>#${i + 1} — ${textoHtmlSeguro(padr.nome)}</strong> (${textoHtmlSeguro(padr.papel)})`;
           label.appendChild(span);
           div.appendChild(label);
           // Botão editar
@@ -15535,7 +15180,7 @@ blocoRsvp +
             cb.value = q.nome;
             label.appendChild(cb);
             const span = document.createElement('span');
-            span.innerHTML = `<em>${q.nome}</em> (${q.papel})`;
+            span.innerHTML = `<em>${textoHtmlSeguro(q.nome)}</em> (${textoHtmlSeguro(q.papel)})`;
             label.appendChild(span);
             div.appendChild(label);
             cont.appendChild(div);
@@ -15968,8 +15613,8 @@ blocoRsvp +
         const el = document.getElementById(id);
         if (!el) return;
         const atual = el.value; // preserva seleção, se houver
-        el.innerHTML = (placeholder ? `<option value="">${placeholder}</option>` : '') +
-          itens.map(i => `<option>${i}</option>`).join('');
+        el.innerHTML = (placeholder ? `<option value="">${textoHtmlSeguro(placeholder)}</option>` : '') +
+          itens.map(i => `<option>${textoHtmlSeguro(i)}</option>`).join('');
         if (atual) el.value = atual;
       };
       // Categorias de fornecedor e despesa usam a MESMA lista gerenciável
@@ -16161,8 +15806,7 @@ blocoRsvp +
     window.mudarPaginaPessoasV8 = function(delta) { paginaPessoasV8 = Math.max(0,paginaPessoasV8+delta); listarConvidados(); };
     let comprovantesTemporariosV4 = [];
 
-    const escV4 = (v) => String(v == null ? '' : v)
-      .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    const escV4 = textoHtmlSeguro; // fonte única de escape HTML
     const valorElV4 = (id) => { const el=document.getElementById(id); return el ? String(el.value||'').trim() : ''; };
     const setElV4 = (id,v) => { const el=document.getElementById(id); if(el) el.value = v == null ? '' : v; };
     const normalizarNomeV4 = (v) => (typeof normNome === 'function' ? normNome(v) : String(v||'').toLowerCase().trim());
@@ -16364,7 +16008,7 @@ blocoRsvp +
     }
     window.aplicarMigracaoV5 = aplicarMigracaoV5;
 
-    migrarEstrutura = async function () {
+    window.migrarEstrutura = async function () {
       if ((Number(dados._schemaVersion)||0) >= V5_SCHEMA && dados._pessoasUnificadasV4 && dados._migracaoAcompanhantesUnicosV5) return false;
       if (!await fazerBackupAutomatico(true,'pré-migração v5'))
         throw new Error('Migração adiada: não foi possível confirmar o backup. Tente carregar novamente.');
@@ -16580,8 +16224,7 @@ blocoRsvp +
       window.mostrarPainelFinanceiroV4(btn && btn.classList.contains('ativo') ? '' : p);
     };
 
-    const mostrarSecaoBaseV4 = mostrarSecao;
-    mostrarSecao = function(id) {
+    window.mostrarSecao = function(id) {
       if(id==='secaoOrcamento'){ id='secaoFinanceiro'; setTimeout(()=>mostrarPainelFinanceiroV4('orcamentador'),0); }
       if(id==='secaoFornecedoresCasamento'){ id='secaoFinanceiro'; setTimeout(()=>mostrarPainelFinanceiroV4('fornecedores'),0); }
       document.querySelectorAll('#modalMeuCasamento > .modal-content > .secao').forEach(sec=>sec.style.display='none');
@@ -16661,7 +16304,7 @@ blocoRsvp +
       });
     }
 
-    salvarConvidado = function(){
+    window.salvarConvidado = function(){
       const nome=valorElV4('nomeConvidado'), categoria=valorElV4('categoriaConvidado')||'Outros';
       if(!nome){ notificar('Informe o nome da pessoa.','atencao'); return; }
       const nasc=valorElV4('dataNascimentoConvidado'); if(nasc && !dataValida(nasc)){ notificar('A data de nascimento deve ser válida e estar em dd/mm/aaaa.','atencao'); return; }
@@ -16712,32 +16355,9 @@ blocoRsvp +
         return true;
       });
     }
-    listarConvidados = function(){
-      const cont=document.getElementById('listaConvidados'); if(!cont)return;
-      const ps=dados.convidados||[], totalAcomp=ps.reduce((n,p)=>n+(Array.isArray(p.acompanhantes)?p.acompanhantes.length:0),0);
-      const ind=document.getElementById('indicadoresPessoasV4'); if(ind) ind.innerHTML=`
-        <div class="v4-kpi"><span>Convidados da Noiva</span><strong>${ps.filter(p=>p.statusLista==='Lista principal'&&p.lado==='Noiva').length}</strong></div>
-        <div class="v4-kpi"><span>Convidados do Noivo</span><strong>${ps.filter(p=>p.statusLista==='Lista principal'&&p.lado==='Noivo').length}</strong></div>
-        <div class="v4-kpi"><span>Espera da Noiva</span><strong>${ps.filter(p=>p.statusLista==='Lista de espera'&&p.lado==='Noiva').length}</strong></div>
-        <div class="v4-kpi"><span>Espera do Noivo</span><strong>${ps.filter(p=>p.statusLista==='Lista de espera'&&p.lado==='Noivo').length}</strong></div>
-        <div class="v4-kpi"><span>Padrinhos e madrinhas</span><strong>${ps.filter(p=>p.statusLista==='Lista principal'&&['Padrinho','Madrinha'].includes(p.funcao)).length}</strong></div>
-        <div class="v4-kpi"><span>Acompanhantes</span><strong>${totalAcomp}</strong></div>`;
-      document.querySelectorAll('#abasPessoasV4 button').forEach(b=>b.classList.toggle('ativo',b.dataset.grupo===filtroPessoasV4.grupo));
-      const itens=pessoasFiltradasV4();
-      if(!itens.length){cont.innerHTML='<p style="padding:18px;color:var(--ui-texto-2)">Nenhum cadastro corresponde aos filtros.</p>';return;}
-      cont.innerHTML=`<table class="v4-tabela"><thead><tr><th>Nome</th><th>Classificação</th><th>Confirmação</th><th>Contato / grupo</th><th>Mesa</th><th>Ações</th></tr></thead><tbody>`+itens.map(({p,index})=>{
-        const st=normalizarConfirmacaoV4(p.status), cl=st==='Confirmado'?'ok':(['Recusado','Cancelado'].includes(st)?'erro':'');
-        return `<tr><td data-label="Nome"><strong>${escV4(p.nome)}</strong><br><small>${escV4(p.lado||'')}</small>${(p.acompanhantes||[]).length?`<br><small>+ ${(p.acompanhantes||[]).length} acompanhante(s)</small>`:''}</td>
-          <td data-label="Classificação"><span class="v4-etiqueta ${p.statusLista==='Lista de espera'?'espera':''}">${escV4(p.statusLista||'Lista principal')}</span><br><small>${escV4(p.funcao||'Convidado')} · ${escV4(tipoPessoaV4(p))}</small></td>
-          <td data-label="Confirmação"><span class="v4-etiqueta ${cl}">${escV4(st)}</span></td>
-          <td data-label="Contato / grupo">${escV4(p.telefone||'—')}<br><small>${escV4(p.grupoFamiliar||'Sem grupo')}</small></td>
-          <td data-label="Mesa">${escV4(p.mesa||'Não definida')}</td>
-          <td data-label="Ações"><button class="btn-primary btn-pequeno" onclick="editarConvidado(${index})">Editar</button> <button class="btn-danger btn-pequeno" onclick="excluirPessoaV4(${index})">Excluir</button></td></tr>`;
-      }).join('')+'</tbody></table>';
-    };
     window.excluirPessoaV4=function(index){ const p=dados.convidados[index]; if(!p)return; if(!confirm(`Excluir o cadastro de "${p.nome}"?`))return; dados.convidados.splice(index,1); sincronizarEspelhosLegadosV4(); recalcularBuffetsSalvos(); salvarDados(); listarConvidados(); listarMesas(); };
 
-    calcularConvidadosPagantes = function(){
+    window.calcularConvidadosPagantes = function(){
       let total=0;
       (dados.convidados||[]).forEach(p=>{
         if(p.statusLista!=='Lista principal'||['Recusado','Cancelado'].includes(normalizarConfirmacaoV4(p.status)))return;
@@ -16833,7 +16453,7 @@ blocoRsvp +
     window.atualizarResumoParcelasApagar = atualizarResumoParcelasApagar;
 
     // Parcelas: pagamento parcial, cancelamento e lembrete individual.
-    renderizarParcelasApagar=function(lista){
+    window.renderizarParcelasApagar=function(lista){
       const cont=document.getElementById('apListaParcelas');if(!cont)return; const arr=Array.isArray(lista)?lista:[];
       cont._parcelasOriginais = arr.map(p => ({...p}));
       cont.innerHTML=arr.map((p,i)=>`<div class="item-lista" data-ap-parcela="${i}">
@@ -16856,8 +16476,8 @@ blocoRsvp +
       </div>`).join(''); atualizarResumoParcelasApagar();
     };
     function situacaoParcelaV4(p){ if(p.cancelada)return'Cancelada';const pago=Number(p.valorPago)||((p.pagamento&&dataValida(p.pagamento))?Number(p.valor)||0:0),valor=Number(p.valor)||0;if(pago>=valor&&valor>0)return'Paga';if(pago>0)return'Parcialmente paga';if(p.vencimento&&dataValida(p.vencimento)){const [d,m,a]=p.vencimento.split('/').map(Number),dt=new Date(a,m-1,d);dt.setHours(23,59,59,999);if(dt<new Date())return'Vencida';}return p.fixada?'Alterada manualmente':'Automática';}
-    situacaoParcela=function(p){return situacaoParcelaV4(p);};
-    lerParcelasApagarDoForm=function(){
+    window.situacaoParcela=function(p){return situacaoParcelaV4(p);};
+    window.lerParcelasApagarDoForm=function(){
       return Array.from(document.querySelectorAll('#apListaParcelas [data-ap-parcela]')).map((row,i)=>{const get=n=>row.querySelector(`[data-campo="${n}"]`);const val=n=>get(n)?get(n).value:'';const original=(document.getElementById('apListaParcelas')._parcelasOriginais||[])[i]||{};return{...original,
         rotulo:val('rotulo')||((i+1)+'ª parcela'),valor:moedaParaNumero(val('valor')),valorPago:moedaParaNumero(val('valorPago')),vencimento:val('vencimento'),pagamento:val('pagamento'),modalidade:val('modalidade'),pagador:val('pagador'),
         fixada:!!original.fixada,cancelada:!!(get('cancelada')&&get('cancelada').checked),lembrete:{ativo:val('lembreteAtivo')==='true',antecedencia:Math.max(0,Number(val('lembreteAntecedencia') || 0)),destinatario:val('lembreteDestinatario')||'Ambos'}
@@ -17039,7 +16659,7 @@ blocoRsvp +
         doc.text('Gestão de Casamento · Relatório financeiro',M,H-6);
         doc.text('Página '+i+' de '+paginas,W-M,H-6,{align:'right'});
       }
-      doc.save('relatorio-financeiro-casamento-'+agora.toISOString().slice(0,10)+'.pdf');
+      doc.save('relatorio-financeiro-casamento-'+dataHojeIsoLocal(agora)+'.pdf');
       notificar('Relatório financeiro em PDF gerado com sucesso.','sucesso');
     };
 
@@ -17276,7 +16896,7 @@ blocoRsvp +
       }).join('')+'</div>';
     }
 
-    listarConvidados = function(){
+    window.listarConvidados = function(){
       const cont=document.getElementById('listaConvidados'); if(!cont) return;
       const ind=document.getElementById('indicadoresPessoasV4');
       if(ind){
@@ -17370,7 +16990,7 @@ blocoRsvp +
       const alvo=window.innerWidth<=720?220:ALTURA_GRAFICO_V5;
       wraps.forEach(w=>{ w.style.height=alvo+'px'; w.style.maxHeight=alvo+'px'; w.style.overflowY='auto'; });
       if(typeof Chart!=='undefined'&&Chart.instances){
-        Object.values(Chart.instances).forEach(c=>{ try{c.resize();}catch(e){} });
+        Object.values(Chart.instances).forEach(c=>{ try{c.resize();}catch(erro){ console.warn('Gráfico não pôde ser redimensionado:', erro); } });
       }
     }
     window.equalizarAlturaGraficosV5=equalizarAlturaGraficosV5;
@@ -17496,9 +17116,22 @@ blocoRsvp +
       backdrop.addEventListener('click', fecharMenuMobile);
       drawer.addEventListener('click', tratarCliqueMenu);
       document.addEventListener('keydown', function(evento){
-        if (evento.key !== 'Escape' || !estaNoMobile()) return;
-        if (document.body.classList.contains('mobile-menu-aberto')) fecharMenuMobile();
-        else voltarMobile();
+        if (evento.key !== 'Escape') return;
+        // O calendário e o menu de exportação tratam o próprio Esc primeiro.
+        const calendario = document.getElementById('calendarioCasamento');
+        if (calendario && calendario.classList.contains('aberto')) return;
+        const menuExportar = document.getElementById('menuExportarContent');
+        if (menuExportar && menuExportar.style.display === 'block') return;
+        if (estaNoMobile()) {
+          if (document.body.classList.contains('mobile-menu-aberto')) fecharMenuMobile();
+          else voltarMobile();
+          return;
+        }
+        // Computador/notebook: Esc fecha o modal do topo pelo mesmo caminho do
+        // botão "×" (respeita a confirmação de alterações não salvas).
+        const visiveis = modaisVisiveis();
+        const topo = visiveis.find(m => m.classList.contains('modal-empilhado')) || modalAtivo();
+        if (topo) { evento.preventDefault(); acionarFechamentoModal(topo); }
       });
     }
 
@@ -17976,7 +17609,6 @@ blocoRsvp +
 <script>
 (function(){
  const pendentes=new Set();let secaoAtual='';
- const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  window.uxNavegar=function(id){
    const modal=document.getElementById('modalMeuCasamento');
    if(!id){fecharModal('modalMeuCasamento');if(modal.style.display==='none'){secaoAtual='';marcarNavegacao();}return;}
