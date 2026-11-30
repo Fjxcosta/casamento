@@ -2854,7 +2854,20 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
 /* ---------- Avisos de vencimento ---------- */
 .avisos-aparelho { border: 1px solid var(--ui-borda); border-radius: var(--ui-raio-p); padding: .8rem 1rem; margin-bottom: 1.2rem; background: var(--ui-cartao); }
 .avisos-aparelho-linha { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
-.avisos-aparelho-linha span { flex: 1 1 240px; font-size: .9rem; color: var(--ui-texto); }
+.avisos-aparelho-estado { margin: .6rem 0 0; font-size: .88rem; color: var(--ui-texto-2); }
+.avisos-aparelho-estado[data-situacao="ativa"] { color: var(--ui-sucesso); font-weight: 600; }
+.avisos-aparelho-estado[data-situacao="bloqueada"] { color: var(--ui-erro); }
+.chave-liga { flex: 1 1 240px; display: inline-flex; align-items: center; gap: .7rem; cursor: pointer; min-height: 44px; }
+.chave-liga input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.chave-trilho { position: relative; flex: none; width: 50px; height: 28px; border-radius: 999px; background: #C9C2B5; transition: background .2s; }
+.chave-trilho::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+.chave-liga input:checked + .chave-trilho { background: var(--ui-sucesso); }
+.chave-liga input:checked + .chave-trilho::after { transform: translateX(22px); }
+.chave-liga input:focus-visible + .chave-trilho { outline: 3px solid #2866A5; outline-offset: 2px; }
+.chave-liga input:disabled + .chave-trilho { opacity: .5; }
+.chave-liga input:disabled ~ .chave-rotulo { color: var(--ui-texto-2); }
+.chave-rotulo { font-weight: 600; color: var(--ui-texto); }
+[data-tema="escuro"] .chave-trilho { background: #4A4235; }
 
 /* ---------- Instalar app ---------- */
 .passos-instalar { margin: .5rem 0 1rem; padding-left: 1.3rem; line-height: 1.7; }
@@ -3747,10 +3760,14 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
             que vencem <strong>amanhã ou hoje</strong> e das que <strong>venceram</strong>. Cada aviso aparece uma vez por etapa.
           </p>
           <div class="avisos-aparelho-linha">
-            <span id="estadoNotificacoesAparelho" role="status">Verificando…</span>
-            <button type="button" class="btn-secondary" id="botaoAtivarNotificacoes" onclick="ativarNotificacoesAparelho()">Ativar notificações</button>
+            <label class="chave-liga">
+              <input type="checkbox" id="chaveNotificacoes" role="switch" onchange="alternarNotificacoesAparelho(this.checked)">
+              <span class="chave-trilho" aria-hidden="true"></span>
+              <span class="chave-rotulo">Notificações neste aparelho</span>
+            </label>
             <button type="button" class="btn-secondary" onclick="verificarAvisosParcelas(true)">Ver avisos agora</button>
           </div>
+          <p id="estadoNotificacoesAparelho" class="avisos-aparelho-estado" role="status">Verificando…</p>
         </div>
 
         <h4>Contatos e preferências</h4>
@@ -5674,8 +5691,21 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       catch (erro) { console.warn('Não foi possível registrar os avisos mostrados:', erro); }
     }
     function notificacoesSuportadas() { return typeof window.Notification === 'function'; }
+    // Preferência deste aparelho: '' (padrão: segue a permissão) ou 'off' (desligado pelo usuário).
+    const CHAVE_PREF_NOTIFICACOES = 'gestaoCasamento_notificacoes';
+    function notificacoesDesligadasAqui() {
+      try { return localStorage.getItem(CHAVE_PREF_NOTIFICACOES) === 'off'; }
+      catch (erro) { console.warn('Preferência de notificação indisponível:', erro); return false; }
+    }
+    function gravarPrefNotificacoes(v) {
+      try { if (v) localStorage.setItem(CHAVE_PREF_NOTIFICACOES, v); else localStorage.removeItem(CHAVE_PREF_NOTIFICACOES); }
+      catch (erro) { console.warn('Não foi possível guardar a preferência de notificação:', erro); }
+    }
+    function notificacoesAtivasAqui() {
+      return notificacoesSuportadas() && Notification.permission === 'granted' && !notificacoesDesligadasAqui();
+    }
     async function notificarAparelho(titulo, corpo, etiqueta) {
-      if (!notificacoesSuportadas() || Notification.permission !== 'granted') return false;
+      if (!notificacoesAtivasAqui()) return false;
       const opcoes = { body: corpo, tag: etiqueta, icon: 'icones/icone-192.png', badge: 'icones/icone-192.png', lang: 'pt-BR' };
       try {
         if ('serviceWorker' in navigator) {
@@ -5713,7 +5743,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     }
     function iniciarAvisosParcelas() {
       atualizarEstadoNotificacoesAparelho();
-      if (notificacoesSuportadas() && Notification.permission === 'granted') {
+      if (notificacoesAtivasAqui()) {
         inscreverNotificacoesPush().then(atualizarEstadoNotificacoesAparelho);
       }
       setTimeout(() => verificarAvisosParcelas(false), 1500);
@@ -5721,20 +5751,62 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     }
     function atualizarEstadoNotificacoesAparelho() {
       const estado = document.getElementById('estadoNotificacoesAparelho');
-      const botao = document.getElementById('botaoAtivarNotificacoes');
+      const chave = document.getElementById('chaveNotificacoes');
       if (!estado) return;
-      let texto, mostrarBotao = false;
+      let texto, ligada = false, bloqueada = false;
       if (!notificacoesSuportadas()) {
+        bloqueada = true;
         texto = aparelhoApple() && !appJaInstalado()
-          ? 'No iPhone, as notificações funcionam com o app instalado (menu › Instalar app). Os avisos dentro do sistema continuam ativos.'
-          : 'Este navegador não mostra notificações. Os avisos dentro do sistema continuam ativos.';
-      } else if (Notification.permission === 'granted') texto = statusPush() === 'ok'
-        ? '✓ Notificações ativadas neste aparelho, inclusive com o app fechado (todo dia às 8h).'
-        : '✓ Notificações ativadas ao abrir o app. Com o app fechado: ' + (pushSuportado() ? 'aguardando a configuração no servidor.' : 'não suportado neste navegador.');
-      else if (Notification.permission === 'denied') texto = 'Notificações bloqueadas neste navegador. Libere nas configurações do site (ícone do cadeado) para ativar.';
-      else { texto = 'Notificações ainda não ativadas neste aparelho.'; mostrarBotao = true; }
+          ? 'No iPhone, as notificações funcionam com o app instalado (menu › Instalar app). Os avisos dentro do sistema continuam.'
+          : 'Este navegador não mostra notificações. Os avisos dentro do sistema continuam.';
+      } else if (Notification.permission === 'denied') {
+        bloqueada = true;
+        texto = 'Bloqueadas pelo celular. Libere em Configurações › Apps › (este app/navegador) › Notificações e volte aqui.';
+      } else if (notificacoesDesligadasAqui() || Notification.permission !== 'granted') {
+        texto = 'Desligadas neste aparelho. Os avisos dentro do sistema continuam aparecendo ao abrir o app.';
+      } else {
+        ligada = true;
+        texto = statusPush() === 'ok'
+          ? 'Ativas, inclusive com o app fechado (todo dia às 8h).'
+          : 'Ativas ao abrir o app. Com o app fechado: ' + (pushSuportado() ? 'aguardando a configuração no servidor.' : 'não suportado neste navegador.');
+      }
       estado.textContent = texto;
-      if (botao) botao.style.display = mostrarBotao ? '' : 'none';
+      estado.dataset.situacao = ligada ? 'ativa' : (bloqueada ? 'bloqueada' : 'desligada');
+      if (chave) { chave.checked = ligada; chave.disabled = bloqueada; chave.setAttribute('aria-checked', String(ligada)); }
+    }
+    async function alternarNotificacoesAparelho(ligar) {
+      if (ligar) {
+        gravarPrefNotificacoes('');
+        if (Notification.permission === 'granted') {
+          const push = await inscreverNotificacoesPush();
+          atualizarEstadoNotificacoesAparelho();
+          notificar(push === 'ok' ? 'Notificações ligadas, inclusive com o app fechado.' : 'Notificações ligadas ao abrir o app.', 'sucesso');
+        } else {
+          await ativarNotificacoesAparelho();
+        }
+        return;
+      }
+      // Desligar: descadastra este aparelho do envio com o app fechado.
+      gravarPrefNotificacoes('off');
+      try {
+        if (pushSuportado()) {
+          const reg = await navigator.serviceWorker.ready;
+          const inscricao = await reg.pushManager.getSubscription();
+          if (inscricao) {
+            if (supabaseClient) {
+              const { error } = await supabaseClient.from('push_inscricoes').delete().eq('endpoint', inscricao.endpoint);
+              if (error) throw error;
+            }
+            await inscricao.unsubscribe();
+          }
+        }
+        gravarStatusPush('');
+        notificar('Notificações desligadas neste aparelho.', 'info');
+      } catch (erro) {
+        console.warn('Falha ao descadastrar o aparelho:', erro);
+        notificar('Notificações desligadas aqui, mas o cadastro no servidor não pôde ser removido agora. Tente de novo com internet.', 'atencao');
+      }
+      atualizarEstadoNotificacoesAparelho();
     }
     // ===== Notificações com o app fechado (push) =====
     // O aparelho se cadastra uma vez (tabela push_inscricoes); a função
@@ -5751,7 +5823,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     function statusPush() { try { return localStorage.getItem(CHAVE_STATUS_PUSH) || ''; } catch (erro) { console.warn('Status de push indisponível:', erro); return ''; } }
     function gravarStatusPush(v) { try { localStorage.setItem(CHAVE_STATUS_PUSH, v); } catch (erro) { console.warn('Não foi possível guardar o status de push:', erro); } }
     async function inscreverNotificacoesPush() {
-      if (!pushSuportado() || Notification.permission !== 'granted' || !supabaseClient) return 'indisponivel';
+      if (!pushSuportado() || !notificacoesAtivasAqui() || !supabaseClient) return 'indisponivel';
       try {
         const reg = await navigator.serviceWorker.ready;
         let inscricao = await reg.pushManager.getSubscription();
