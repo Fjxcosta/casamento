@@ -5836,7 +5836,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           emails: { paula: 'casamentopaulaefabiojr@gmail.com', fabio: 'casamentopaulaefabiojr@gmail.com' }   // e-mail de cada usuário no Supabase Auth
         },
         sessao: {
-          inatividadeMs: 5 * 60 * 1000,        // logout automático
+          inatividadeMs: 30 * 60 * 1000,       // logout por inatividade NO NAVEGADOR (no app instalado: sem limite)
+          // Um aparelho por vez: desligado. A proteção contra gravações
+          // simultâneas é o controle de revisão do salvamento (conflito vira
+          // backup + aviso). true volta ao modelo antigo de aparelho único.
+          sessaoUnicaAparelho: false,
           lockTtlMs: 150 * 1000,               // expiração do cadeado p/ outro acesso
           heartbeatMs: 30 * 1000,
           chaveSessao: 'gestaoCasamento_sessao',
@@ -5887,7 +5891,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       textos: {
         senhaIncorreta: 'Senha incorreta. Tente novamente.',
         usuarioInvalido: 'Usuário inválido. Use Paula ou Fábio.',
-        sessaoExpirada: 'Você ficou 5 minutos inativo. Faça login novamente.',
+        sessaoExpirada: 'Você ficou 30 minutos sem usar o sistema. Faça login novamente.',
         acessoBloqueado: 'Já existe um acesso ativo neste sistema. Aguarde alguns minutos (a sessão anterior expira por inatividade) e tente novamente.',
         alteracoesNaoSalvas: 'Há alterações não salvas neste modal. Se fechar agora, elas serão perdidas. Deseja fechar mesmo assim?'
       }
@@ -6243,7 +6247,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     const SESSAO_CHAVE = CONFIG_SISTEMA.seguranca.sessao.chaveSessao;
     const TOKEN_CHAVE = CONFIG_SISTEMA.seguranca.sessao.chaveToken;
     const SESSAO_TS_CHAVE = SESSAO_CHAVE + '_ts';
-    const INATIVIDADE_MS = CONFIG_SISTEMA.seguranca.sessao.inatividadeMs;
+    // Sem limite no app instalado (o bloqueio de tela do aparelho protege);
+    // no navegador vale o limite configurado. 0 = sem logout por inatividade.
+    function limiteInatividadeMs() {
+      return appJaInstalado() ? 0 : CONFIG_SISTEMA.seguranca.sessao.inatividadeMs;
+    }
     // A sessão agora fica em localStorage com carimbo de hora (timestamp).
     // - Atualizar a página (F5) NUNCA desloga: o localStorage persiste.
     // - A sessão expira por INATIVIDADE (5 min): se o último uso foi há mais
@@ -6269,7 +6277,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         const ts = Number(localStorage.getItem(SESSAO_TS_CHAVE) || 0);
         if (!ts) return false;
         // Expira por inatividade (mesmo tempo de 5 min do logout automático)
-        if ((Date.now() - ts) > INATIVIDADE_MS) { limparSessao(); return false; }
+        const limite = limiteInatividadeMs();
+        if (limite && (Date.now() - ts) > limite) { limparSessao(); return false; }
         return true;
       } catch (e) { return false; }
     }
@@ -6309,8 +6318,9 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     function atualizarContadorSessao() {
       const caixa = document.getElementById('contadorSessao');
       const tempo = document.getElementById('tempoSessao');
-      if (caixa) caixa.hidden = !_sessaoAtiva;
-      if (!_sessaoAtiva) return;
+      const limite = limiteInatividadeMs();
+      if (caixa) caixa.hidden = !_sessaoAtiva || !limite;
+      if (!_sessaoAtiva || !limite) return;
       const restante = Math.max(0, Math.ceil((_prazoSessao - Date.now()) / 1000));
       if (tempo) tempo.textContent = String(Math.floor(restante / 60)).padStart(2, '0') + ':' + String(restante % 60).padStart(2, '0');
       if (!restante) forcarLogout(CONFIG_SISTEMA.textos.sessaoExpirada);
@@ -6426,17 +6436,19 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       } catch (e) { /* o TTL cobre se falhar */ }
     }
 
-    // Inatividade: 5 min sem interação -> logout automático.
+    // Inatividade: no navegador, logout após o limite configurado; no app instalado, nunca.
     function resetarInatividade() {
       if (_logoutEmAndamento || !_sessaoAtiva) return;
+      const limite = limiteInatividadeMs();
+      if (!limite) { renovarCarimboSessao(); return; }   // app instalado: sempre logado
       if (_prazoSessao && Date.now() >= _prazoSessao) { atualizarContadorSessao(); return; }
-      _prazoSessao = Date.now() + INATIVIDADE_MS;
+      _prazoSessao = Date.now() + limite;
       atualizarContadorSessao();
       renovarCarimboSessao();   // cada atividade renova o carimbo da sessão (localStorage)
       if (_inatividadeTimer) clearTimeout(_inatividadeTimer);
       _inatividadeTimer = setTimeout(() => {
         forcarLogout(CONFIG_SISTEMA.textos.sessaoExpirada);
-      }, INATIVIDADE_MS);
+      }, limite);
     }
     function iniciarMonitorInatividade() {
       pararMonitorInatividade();
@@ -6461,8 +6473,44 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       // O carimbo de atividade continua válido após F5, até a expiração.
     });
     window.addEventListener('pageshow', event => {
-      if (event.persisted) forcarLogout('Faça login novamente para continuar.');
+      if (!event.persisted) return;
+      if (appJaInstalado()) sincronizarAoVoltar();
+      else forcarLogout('Faça login novamente para continuar.');
     });
+
+    // ===== Sincronização ao voltar para o app =====
+    // Com vários aparelhos logados, ao voltar para esta tela o sistema confere
+    // se a nuvem tem uma revisão mais nova e, sem alterações pendentes aqui,
+    // recarrega sozinho. Havendo formulário com edição em andamento, só avisa.
+    let _ultimaVerificacaoNuvem = 0;
+    function haEdicaoEmAndamento() {
+      return Array.from(document.querySelectorAll('.modal')).some(m =>
+        m.style.display && m.style.display !== 'none' && snapshotModal[m.id] !== undefined && tirarSnapshot(m.id) !== snapshotModal[m.id]);
+    }
+    async function sincronizarAoVoltar() {
+      if (!_sessaoAtiva || !supabaseClient || !nuvemRowId || _conflitoNuvem) return;
+      if (Date.now() - _ultimaVerificacaoNuvem < 15000) return;
+      _ultimaVerificacaoNuvem = Date.now();
+      try {
+        const { data, error } = await supabaseClient.from('dados_casamento').select('id, rev:Dados->>_revisao').eq('id', nuvemRowId);
+        if (error) throw error;
+        const linha = (data || [])[0] || {};
+        const remota = Number(linha.rev ?? (linha.Dados || {})._revisao) || 0;
+        if (remota <= _revisaoNuvem) return;
+        if (_haAlteracoesNaoSincronizadas || haEdicaoEmAndamento()) {
+          notificar('Há alterações feitas em outro aparelho. Salve ou feche o formulário e toque em ↻ para atualizar.', 'atencao');
+          return;
+        }
+        await recarregarDaNuvem();
+        if (typeof listarCompromissos === 'function') listarCompromissos();
+        setIndicadorSync('ok', 'Atualizado');
+        verificarAvisosParcelas(false);
+      } catch (erro) {
+        console.warn('Não foi possível verificar atualizações da nuvem:', erro);
+      }
+    }
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizarAoVoltar(); });
+    window.addEventListener('focus', sincronizarAoVoltar);
 
     // Desloga: para timers, libera o cadeado e volta para a tela de senha.
     function forcarLogout(mensagem) {
@@ -6639,7 +6687,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         setIndicadorSync('oculto');
         return;
       }
-      const res = await adquirirLock();
+      const sessaoUnica = !!CONFIG_SISTEMA.seguranca.sessao.sessaoUnicaAparelho;
+      const res = sessaoUnica ? await adquirirLock() : 'desativado';
       if (res === false) {
         // Já existe outro acesso ativo -> bloqueia este.
         if (tela) tela.style.display = 'flex';
@@ -6670,7 +6719,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       }
       if (typeof inicializar === 'function') inicializar();
       if (tela) tela.style.display = 'none';
-      iniciarHeartbeat();
+      if (sessaoUnica) iniciarHeartbeat();
       iniciarMonitorInatividade();
       iniciarAvisosParcelas();
     }
