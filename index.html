@@ -25,6 +25,18 @@
   <!-- App instalável (PWA): ícone na tela inicial e abertura em tela cheia -->
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#7B5C1F">
+  <script>
+    // Tema (claro/escuro/automático) aplicado antes da primeira pintura.
+    (function () {
+      var preferencia = 'claro';
+      try { preferencia = localStorage.getItem('gestaoCasamento_tema') || 'claro'; }
+      catch (erro) { console.warn('Preferência de tema indisponível:', erro); }
+      var escuro = preferencia === 'escuro' ||
+        (preferencia === 'automatico' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
+      document.documentElement.setAttribute('data-tema-preferencia', preferencia);
+    })();
+  </script>
   <link rel="icon" type="image/png" sizes="32x32" href="icones/favicon-32.png">
   <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -2869,6 +2881,202 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
   </style>
+  <style id="estilosTemaEscuro">
+/* =====================================================================
+   TEMA ESCURO — ativado por <html data-tema="escuro">.
+   Mesma identidade (dourado, marfim, monograma) sobre fundo café escuro.
+   Última camada da cascata: tokens primeiro, depois componentes com cor
+   fixa e, por fim, estilos escritos direto no HTML/JS (atributo style).
+   ===================================================================== */
+:root[data-tema="escuro"] {
+  color-scheme: dark;
+  /* cores aplicadas via JavaScript (no claro valem os padrões originais) */
+  --tema-fundo-destaque: #2A251D;
+  --tema-texto-apagado: #B9AF9F;
+  --tema-sucesso: #74C995;
+  --tema-borda: #3B3429;
+  --ui-fundo: #15120E;
+  --ui-cartao: #201C16;
+  --ui-elevado: #2A251D;
+  --ui-texto: #EEE7DB;
+  --ui-texto-2: #B9AF9F;
+  --ui-borda: #3B3429;
+  --ui-marca: #D6B466;
+  --ui-marca-hover: #E4C47C;
+  --ui-marca-sub: #3A3020;
+  --ui-marca-borda: #6A5631;
+  --ui-sucesso: #74C995;
+  --ui-atencao: #E9B455;
+  --ui-erro: #F0897A;
+  --ui-info: #86B6E8;
+  --ui-sombra: 0 1px 2px rgba(0,0,0,.5), 0 2px 10px rgba(0,0,0,.35);
+  --ui-sombra-elevada: 0 14px 36px rgba(0,0,0,.6);
+  --ui-foco: 0 0 0 3px rgba(214,180,102,.35);
+  --cor-off-white: #1B1813;
+  --cor-secundaria: #15120E;
+  --cor-areia: #2A251D;
+  --cor-nude: #2A251D;
+  --cor-borda-suave: #3B3429;
+  --cor-primaria: #D6B466;
+  --cor-bronze: #D6B466;
+  --cor-botao: #C9A24E;
+  --cor-champagne: #9C7F3E;
+  --cor-champagne-claro: #4A3D22;
+  --texto-escuro: #EEE7DB;
+  --texto-claro: #15120E;
+  --cor-sucesso: #74C995;
+  --cor-alerta: #E9B455;
+  --cor-erro: #F0897A;
+}
+[data-tema="escuro"] body { background: var(--ui-fundo); background-image: none; color: var(--ui-texto); }
+[data-tema="escuro"] header { background: #1B1813; }
+[data-tema="escuro"] header h1, [data-tema="escuro"] header .contador { color: var(--ui-marca); }
+[data-tema="escuro"] #monogramaHeader { background: #F5EEDF; border-radius: 10px; padding: 3px; }
+[data-tema="escuro"] .barra-dados { background: rgba(27,24,19,.96); border-color: var(--ui-borda); }
+
+/* Superfícies */
+[data-tema="escuro"] :is(.card, .item-lista, .grafico-bloco, .cartao, .v4-kpi, .v5-cartao, .v7-par, .modal-content,
+  .menu-exportar-content, .barra-filtro, .ux-filtros, .ux-form-acoes, .ux-financeiro, .indicador-sync, .notificacao,
+  .v4-tabela-wrap, .pessoa-dados-secao, .linha-campo details, details) {
+  background-color: var(--ui-cartao); border-color: var(--ui-borda); color: var(--ui-texto);
+}
+[data-tema="escuro"] .card { background-image: none; }
+[data-tema="escuro"] #modalMeuCasamento > .modal-content,
+[data-tema="escuro"] #modalMeuCasamento > .modal-content > .secao { background: var(--ui-fundo); }
+[data-tema="escuro"] #modalMeuCasamento > .modal-content > h2,
+[data-tema="escuro"] #modalMeuCasamento .subnav { background: var(--ui-cartao); border-color: var(--ui-borda); color: var(--ui-texto); }
+[data-tema="escuro"] #modalMeuCasamento .subnav button { color: var(--ui-texto-2); }
+[data-tema="escuro"] #modalMeuCasamento .subnav button:hover { background: var(--ui-elevado); color: var(--ui-texto); }
+[data-tema="escuro"] #modalMeuCasamento .subnav button.ativo { background: var(--ui-marca-sub); color: var(--ui-marca); }
+[data-tema="escuro"] .modal { background: rgba(0,0,0,.65); }
+
+/* Títulos e textos */
+[data-tema="escuro"] :is(h1, h2, h3, h4, .card h3, #dashboard .card h3) { color: var(--ui-marca); }
+[data-tema="escuro"] :is(.secao h4, .modal-content h4, .modal-content h3, #modalMeuCasamento .secao > h3:first-child) { color: var(--ui-texto); }
+[data-tema="escuro"] :is(label, small, .v4-campo-ajuda, .resumo-item h4, .resumo-item small, .v5-meta, .ux-form-estado, .ux-filtros-resumo) { color: var(--ui-texto-2); }
+[data-tema="escuro"] :is(.card p, .resumo-item p, .v4-kpi strong) { color: var(--ui-texto); }
+[data-tema="escuro"] a { color: var(--ui-marca); }
+
+/* Campos */
+[data-tema="escuro"] :is(input, select, textarea) { background: #17140F; color: var(--ui-texto); border-color: #4A4235; }
+[data-tema="escuro"] :is(input, textarea)::placeholder { color: #8E8577; }
+[data-tema="escuro"] :is(input, select, textarea):disabled, [data-tema="escuro"] input[readonly] { background: #1E1A14; color: var(--ui-texto-2); }
+
+/* Botões */
+[data-tema="escuro"] :is(.btn-primary, .btn-success) { background: #C9A24E; border-color: #C9A24E; color: #17130C; }
+[data-tema="escuro"] :is(.btn-primary, .btn-success):hover { background: #DDB862; border-color: #DDB862; }
+[data-tema="escuro"] :is(.btn-secondary, nav button, .ux-mais summary, .ux-financeiro > .btn-primary, .v5-acoes > .btn-primary) {
+  background: var(--ui-elevado); border-color: #4A4235; color: var(--ui-texto);
+}
+[data-tema="escuro"] :is(.btn-secondary, nav button):hover { background: var(--ui-marca-sub); border-color: var(--ui-marca-borda); color: var(--ui-texto); }
+[data-tema="escuro"] .btn-danger { background: #B3402F; border-color: #B3402F; color: #fff; }
+[data-tema="escuro"] :is(.btn-danger.btn-pequeno, .item-lista .btn-danger, .v5-acoes .btn-danger, .menu-exportar-content .btn-danger) {
+  background: transparent; color: var(--ui-erro); border-color: #6B3A32;
+}
+[data-tema="escuro"] .menu-exportar-content button { background: transparent; color: var(--ui-texto); }
+[data-tema="escuro"] .menu-exportar-content button:hover { background: var(--ui-marca-sub); }
+[data-tema="escuro"] .v4-subtabs button { background: var(--ui-elevado); border-color: #4A4235; color: var(--ui-texto-2); }
+[data-tema="escuro"] .v4-subtabs button.ativo { background: #C9A24E; border-color: #C9A24E; color: #17130C; }
+[data-tema="escuro"] .close-btn { background: var(--ui-elevado); color: var(--ui-texto); border-color: #4A4235; }
+[data-tema="escuro"] .botao-sync { color: var(--ui-marca); }
+[data-tema="escuro"] .contador-sessao, [data-tema="escuro"] .barra-dados .contador-sessao { background: var(--ui-elevado); border-color: var(--ui-borda); color: var(--ui-texto-2); }
+[data-tema="escuro"] .contador-sessao strong { color: var(--ui-texto); }
+
+/* Tabelas */
+[data-tema="escuro"] :is(table, th, td) { border-color: var(--ui-borda) !important; color: var(--ui-texto); }
+[data-tema="escuro"] th { background: var(--ui-elevado) !important; color: var(--ui-texto-2); }
+[data-tema="escuro"] tr:nth-child(even) td { background: rgba(255,255,255,.02); }
+
+/* Alertas e etiquetas */
+[data-tema="escuro"] .alerta-atencao { background: #2E2412; border-color: #5E4A1E; border-left-color: var(--ui-atencao); color: #F1D9A6; }
+[data-tema="escuro"] .notificacao .notif-fechar { color: var(--ui-texto-2); }
+[data-tema="escuro"] .etiqueta-venc, [data-tema="escuro"] .v5-tag { background: var(--ui-elevado); border-color: #4A4235; color: var(--ui-texto); }
+[data-tema="escuro"] .item-lista.fornecedor-fechado, [data-tema="escuro"] .item-lista.pagamento-quitado { background: #18261C; border-color: #2F5A3C; }
+[data-tema="escuro"] .item-lista.pagamento-parcial { background: #172332; border-color: #2E4A6B; }
+
+/* Estilos escritos direto no HTML/JS (atributo style): fundos claros e cinzas fracos */
+[data-tema="escuro"] [style*="background:#fff"], [data-tema="escuro"] [style*="background: #fff"],
+[data-tema="escuro"] [style*="background-color:#fff"], [data-tema="escuro"] [style*="background-color: #fff"],
+[data-tema="escuro"] [style*="background:white"], [data-tema="escuro"] [style*="background: white"],
+[data-tema="escuro"] [style*="background:#f"], [data-tema="escuro"] [style*="background: #f"],
+[data-tema="escuro"] [style*="background:#e"], [data-tema="escuro"] [style*="background: #e"] {
+  background: var(--ui-elevado) !important; color: var(--ui-texto);
+}
+[data-tema="escuro"] [style*="color:#777"], [data-tema="escuro"] [style*="color: #777"], [data-tema="escuro"] [style*="color:#888"],
+[data-tema="escuro"] [style*="color:#999"], [data-tema="escuro"] [style*="color:#666"], [data-tema="escuro"] [style*="color: #666"],
+[data-tema="escuro"] [style*="color:#555"], [data-tema="escuro"] [style*="color: #555"], [data-tema="escuro"] [style*="color:#6b5a42"],
+[data-tema="escuro"] [style*="color:#222"], [data-tema="escuro"] [style*="color:#333"], [data-tema="escuro"] [style*="color: #333"] {
+  color: var(--ui-texto-2) !important;
+}
+[data-tema="escuro"] [style*="color:#7d6608"] { color: #F1D9A6 !important; }
+[data-tema="escuro"] [style*="color:#c0392b"], [data-tema="escuro"] [style*="color:#C0483C"], [data-tema="escuro"] [style*="color:#b00"], [data-tema="escuro"] [style*="color:#6b3528"] { color: var(--ui-erro) !important; }
+[data-tema="escuro"] [style*="color:#2e7d32"], [data-tema="escuro"] [style*="color:#4f7a4a"] { color: var(--ui-sucesso) !important; }
+
+/* --- Componentes com cor própria (2ª passagem do verificador) --- */
+[data-tema="escuro"] .grafico-segmentado { background: var(--ui-fundo); border-color: var(--ui-borda); }
+[data-tema="escuro"] .grafico-segmentado button { color: var(--ui-texto-2); }
+[data-tema="escuro"] .grafico-segmentado button.ativo { background: var(--ui-elevado); color: var(--ui-marca); }
+[data-tema="escuro"] .card-contagem .cr-rot { color: #C9AE72; }
+[data-tema="escuro"] .card-contagem .cr-unidade-dias { color: #C9AE72; }
+[data-tema="escuro"] .v5-num { background: var(--ui-marca-sub); color: var(--ui-marca); }
+[data-tema="escuro"] :is(.mesa-visual, #listaMesas .item-lista) { background: var(--ui-cartao); border-color: var(--ui-borda); color: var(--ui-texto); }
+[data-tema="escuro"] .mesa-visual h4 { color: var(--ui-marca); }
+[data-tema="escuro"] .mesa-visual .mesa-info { color: var(--ui-texto-2); }
+[data-tema="escuro"] .etiqueta-venc[style*="--cor-primaria"] { color: #17130C !important; }
+[data-tema="escuro"] .v6-orcamento-total, [data-tema="escuro"] .v6-orcamento-total > summary { background: var(--ui-cartao); color: var(--ui-texto); }
+[data-tema="escuro"] .v6-orcamento-total > summary:hover { background: var(--ui-elevado); }
+[data-tema="escuro"] .v6-orcamento-total .v6-orcamento-acao { background: var(--ui-marca-sub); color: var(--ui-marca); }
+[data-tema="escuro"] .v6-orcamento-conteudo { background: var(--ui-elevado); }
+[data-tema="escuro"] .v6-relatorio-card { background: var(--ui-cartao); }
+[data-tema="escuro"] .alertas-vencimento { background: #2D1A16; border-color: #6B3A32; color: #F3B8AD; }
+[data-tema="escuro"] .alertas-vencimento a, [data-tema="escuro"] .alertas-vencimento button { color: #F7C6BC; }
+[data-tema="escuro"] .alertas-vencimento.ok { background: #18261C; border-color: #2F5A3C; color: #A9DDB8; }
+[data-tema="escuro"] .campo-selecao-categoria { background: #17140F; color: var(--ui-texto); border-color: #4A4235; }
+[data-tema="escuro"] :is(#dataCasamento, #dataCerimonia) { background-color: #17140F; color: var(--ui-texto); border-color: #4A4235; }
+[data-tema="escuro"] :is(#dataCasamento, #dataCerimonia):hover { background-color: #1E1A14; }
+/* Calendário */
+[data-tema="escuro"] .calendario-casamento { background: var(--ui-cartao); border-color: var(--ui-borda); }
+[data-tema="escuro"] .calendario-dia { background: var(--ui-elevado); border-color: var(--ui-borda); }
+[data-tema="escuro"] .calendario-dia.outro-mes { background: #1B1813; }
+[data-tema="escuro"] .calendario-dia:focus-visible { background: var(--ui-marca-sub); }
+[data-tema="escuro"] .calendario-acao { background: var(--ui-elevado); border-color: var(--ui-borda); color: var(--ui-marca); }
+[data-tema="escuro"] .calendario-cor-0 { color: #FB8FA3; } [data-tema="escuro"] .calendario-cor-1 { color: #FDBA74; }
+[data-tema="escuro"] .calendario-cor-2 { color: #FDE047; } [data-tema="escuro"] .calendario-cor-3 { color: #86EFAC; }
+[data-tema="escuro"] .calendario-cor-4 { color: #93C5FD; } [data-tema="escuro"] .calendario-cor-5 { color: #C4B5FD; }
+[data-tema="escuro"] .calendario-cor-6 { color: #F9A8D4; }
+[data-tema="escuro"] .calendario-semana [class*="calendario-cor-"] { background: var(--ui-elevado); }
+[data-tema="escuro"] .calendario-dia.selecionado { color: #fff; }
+[data-tema="escuro"] .calendario-titulo small { color: rgba(255,255,255,.85); }
+[data-tema="escuro"] [style*="color:#34506b"], [data-tema="escuro"] [style*="color: #34506b"] { color: var(--ui-info) !important; }
+
+/* Cards com degradê claro (painel, contagem, Pix, relatórios) */
+[data-tema="escuro"] :is(.grafico-bloco, .card-contagem, .card-contagem.cr-hoje, .card-publico, .card-resumo, .pix-pagamento-rapido),
+[data-tema="escuro"] #dashboard > .card, [data-tema="escuro"] #dashboard .dashboard-linha-principal > .card,
+[data-tema="escuro"] #dashboard .dashboard-linha-financeira > .card {
+  background: var(--ui-cartao); border-color: var(--ui-borda); color: var(--ui-texto);
+}
+[data-tema="escuro"] :is(.publico-item, .publico-total, .resumo-item, .publico-divisoes, .resumo-grid) { background: transparent; }
+[data-tema="escuro"] .card-contagem :is(.cr-dia-linha, .cr-bloco) {
+  background: linear-gradient(180deg, #2E281F 0%, #28231B 49%, #221E17 50%, #2A251D 100%);
+  border-color: #4A4030; color: var(--ui-marca);
+}
+
+/* Celular: barra superior e menu lateral */
+[data-tema="escuro"] .mobile-appbar { background: rgba(27,24,19,.97); border-color: var(--ui-borda); }
+[data-tema="escuro"] .mobile-appbar button:active { background: var(--ui-marca-sub); }
+[data-tema="escuro"] .mobile-menu-drawer { background: var(--ui-cartao); border-color: var(--ui-borda); }
+[data-tema="escuro"] .mobile-menu-fechar { background: var(--ui-elevado); color: var(--ui-texto); }
+[data-tema="escuro"] .mobile-menu-icone { background: var(--ui-elevado); color: var(--ui-marca); }
+[data-tema="escuro"] .mobile-menu-item.ativo { background: var(--ui-marca-sub); color: var(--ui-marca); }
+[data-tema="escuro"] .mobile-menu-item.ativo .mobile-menu-icone { background: #4A3D22; }
+[data-tema="escuro"] .mobile-menu-item.mobile-perigo .mobile-menu-icone { background: #3A2420; color: var(--ui-erro); }
+[data-tema="escuro"] .mobile-menu-backdrop { background: rgba(0,0,0,.6); }
+
+/* Botão de tema */
+.botao-tema { gap: .4rem; }
+.botao-tema .icone { width: 16px; height: 16px; }
+@media (max-width: 640px) { .botao-tema span { display: none; } }
+  </style>
 </head>
 <body>
   <!-- Tela de senha (bloqueia o sistema até a senha correta ser digitada) -->
@@ -2933,6 +3141,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       </div>
     </div>
     <span id="contadorSessao" class="contador-sessao" role="timer" aria-live="off" hidden>Sessão encerra em: <strong id="tempoSessao">05:00</strong></span>
+    <button type="button" class="btn-secondary botao-tema" id="botaoTema" onclick="alternarTema()" title="Alternar entre tema claro, escuro e automático" aria-label="Tema: claro">Tema</button>
     <button type="button" class="btn-secondary botao-sair" onclick="sairDoSistema()" title="Encerrar a sessão e voltar à tela de senha">Sair</button>
   </div>
 
@@ -4983,7 +5192,10 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       documento: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
       sair: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
       instalar: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 6.5v7M9 10.5l3 3 3-3M10 18h4"/>',
-      compartilhar: '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'
+      compartilhar: '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
+      sol: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+      lua: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>',
+      automatico: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/>'
     };
     function iconeSvg(nome, classe) {
       const corpo = ICONES_UI[nome];
@@ -5356,6 +5568,57 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       notificar('App instalado. Ele já está na tela inicial / lista de apps.', 'sucesso');
     });
     window.addEventListener('load', atualizarOpcaoInstalarApp);
+
+    // ===== Tema claro / escuro / automático =====
+    // Preferência por aparelho (localStorage). "Automático" segue o sistema.
+    const CHAVE_TEMA = 'gestaoCasamento_tema';
+    const ROTULOS_TEMA = { claro: 'Tema: claro', escuro: 'Tema: escuro', automatico: 'Tema: automático' };
+    const ICONES_TEMA = { claro: 'sol', escuro: 'lua', automatico: 'automatico' };
+    const midiaEscura = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    function preferenciaTema() {
+      try {
+        const v = localStorage.getItem(CHAVE_TEMA);
+        return ['claro', 'escuro', 'automatico'].includes(v) ? v : 'claro';
+      } catch (erro) { console.warn('Preferência de tema indisponível:', erro); return 'claro'; }
+    }
+    function temaEscuroAtivo() { return document.documentElement.getAttribute('data-tema') === 'escuro'; }
+    function corTextoGrafico() { return temaEscuroAtivo() ? '#CFC6B8' : '#5b4a36'; }
+    function aplicarTema(preferencia) {
+      const escuro = preferencia === 'escuro' || (preferencia === 'automatico' && !!(midiaEscura && midiaEscura.matches));
+      const mudou = temaEscuroAtivo() !== escuro;
+      document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
+      document.documentElement.setAttribute('data-tema-preferencia', preferencia);
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', escuro ? '#17140F' : '#7B5C1F');
+      const rotulo = ROTULOS_TEMA[preferencia];
+      const botao = document.getElementById('botaoTema');
+      if (botao) { botao.innerHTML = iconeSvg(ICONES_TEMA[preferencia]) + '<span>' + rotulo + '</span>'; botao.setAttribute('aria-label', rotulo); }
+      const rotuloMobile = document.getElementById('mobileRotuloTema');
+      if (rotuloMobile) rotuloMobile.textContent = rotulo;
+      const iconeMobile = document.getElementById('mobileIconeTema');
+      if (iconeMobile) iconeMobile.innerHTML = iconeSvg(ICONES_TEMA[preferencia]);
+      if (typeof Chart !== 'undefined') {
+        Chart.defaults.color = corTextoGrafico();
+        Chart.defaults.borderColor = escuro ? 'rgba(237,230,218,.14)' : 'rgba(0,0,0,.1)';
+      }
+      // Gráficos guardam as cores ao serem desenhados: redesenha se o tema mudou.
+      if (mudou && typeof atualizarGraficosDashboard === 'function' && document.getElementById('telaSenha') &&
+          document.getElementById('telaSenha').style.display === 'none') {
+        atualizarGraficosDashboard();
+      }
+    }
+    function alternarTema() {
+      const ordem = ['claro', 'escuro', 'automatico'];
+      const proxima = ordem[(ordem.indexOf(preferenciaTema()) + 1) % ordem.length];
+      try { localStorage.setItem(CHAVE_TEMA, proxima); }
+      catch (erro) { console.warn('Não foi possível guardar a preferência de tema:', erro); }
+      aplicarTema(proxima);
+      notificar(ROTULOS_TEMA[proxima] + (proxima === 'automatico' ? ' (segue o aparelho)' : ''), 'info');
+    }
+    if (midiaEscura && typeof midiaEscura.addEventListener === 'function') {
+      midiaEscura.addEventListener('change', () => { if (preferenciaTema() === 'automatico') aplicarTema('automatico'); });
+    }
+    window.addEventListener('load', () => aplicarTema(preferenciaTema()));
     // ===== Persistência básica =====
     // =====================================================================
     // CONFIG_SISTEMA — parâmetros centrais do sistema. Alterar valores aqui
@@ -7442,7 +7705,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
                 ticks: {
                   autoSkip: false,        // não pula rótulos de categoria
                   font: { size: 12 },
-                  color: '#5b4a36'
+                  color: corTextoGrafico()
                 }
               }
             }
@@ -7863,7 +8126,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       }
       acompanhantesAtuais.forEach((a, i) => {
         const linha = document.createElement('div');
-        linha.style.cssText = 'display:flex; align-items:center; gap:0.5rem; padding:0.25rem 0; border-bottom:1px solid #eee;';
+        linha.style.cssText = 'display:flex; align-items:center; gap:0.5rem; padding:0.25rem 0; border-bottom:1px solid var(--tema-borda, #eee);';
         const idadeTxt = a.tipo === 'Criança' && a.idade !== undefined && a.idade !== null
           ? ` (${a.idade} anos)` : '';
         const corPagamento = (a.tipo === 'Criança' && pesoBuffetConfigurado('Criança', a.idade) === 0) ? '#888' : '#222';
@@ -8463,7 +8726,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         div.className = 'item-lista';
         if (m.ehMesaNoivos) {
           div.style.borderLeft = '5px solid var(--cor-primaria)';
-          div.style.background = '#fffbf5';
+          div.style.background = 'var(--tema-fundo-destaque, #fffbf5)';
         }
         const nomeFormato = { redonda: 'Redonda', quadrada: 'Quadrada', retangular: 'Retangular' }[m.formato] || 'Redonda';
         const tagNoivos = m.ehMesaNoivos ? ' <span class="etiqueta-venc proxima" style="background:var(--cor-primaria); color:#fff;">♥ Mesa dos noivos</span>' : '';
@@ -8577,7 +8840,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         wrap.className = 'mesa-visual';
         if (mesa.ehMesaNoivos) {
           wrap.style.border = '2px solid var(--cor-primaria)';
-          wrap.style.background = '#fffbf5';
+          wrap.style.background = 'var(--tema-fundo-destaque, #fffbf5)';
         }
         const ocupados = mesa.assentos.filter(a => a !== null).length;
         const nomeFormato = { redonda: 'Redonda', quadrada: 'Quadrada', retangular: 'Retangular' }[mesa.formato] || 'Redonda';
@@ -8649,7 +8912,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         if (semMesa.length === 0) {
           const p = document.createElement('p');
           p.style.fontSize = '0.9rem';
-          p.style.color = '#777';
+          p.style.color = 'var(--tema-texto-apagado, #777)';
           p.textContent = dados.convidados.length === 0
             ? 'Cadastre convidados primeiro (seção Convidados).'
             : 'Todos os convidados já estão alocados em mesas.';
@@ -10185,7 +10448,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           det.appendChild(sum);
           if (qtdAcomp > 0) {
             const listaAc = document.createElement('div');
-            listaAc.style.cssText = 'margin-top:0.4rem; padding-left:0.8rem; border-left:2px solid var(--cor-champagne); font-size:0.88rem; color:#555;';
+            listaAc.style.cssText = 'margin-top:0.4rem; padding-left:0.8rem; border-left:2px solid var(--cor-champagne); font-size:0.88rem; color:var(--tema-texto-apagado, #555);';
             listaAc.innerHTML = acompArr.map((a, i) => {
               const nomeA = a && a.nome ? a.nome : `Acompanhante ${i + 1}`;
               const partes = [];
@@ -10337,7 +10600,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           const semIdadeC = idade === null;
           const div = document.createElement('div');
           div.className = 'item-lista';
-          if (semIdadeC) div.style.borderLeft = '5px solid #bbb';
+          if (semIdadeC) div.style.borderLeft = '5px solid var(--tema-borda, #bbb)';
           else if (paga) div.style.borderLeft = '5px solid var(--cor-alerta)';
           else div.style.borderLeft = '5px solid var(--cor-sucesso)';
           const etiqueta = semIdadeC
@@ -10891,7 +11154,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       if (!aviso && campoValor) {
         aviso = document.createElement('small');
         aviso.id = 'avisoValorBloqueado';
-        aviso.style.cssText = 'display:none; color:#4f7a4a; margin-top:0.25rem;';
+        aviso.style.cssText = 'display:none; color:var(--tema-sucesso, #4f7a4a); margin-top:0.25rem;';
         aviso.textContent = '🔒 Este fornecedor está pago em Fornecedores contratados. O valor está bloqueado para não desalinhar do pagamento. Para alterar, ajuste o lançamento vinculado em Fornecedores contratados.';
         campoValor.parentElement.appendChild(aviso);
       }
@@ -11801,7 +12064,7 @@ function gerarCamposParcelasDespesa() {
   }
   const resumo = document.createElement('div');
   resumo.id = 'resumoParcelasDespesa';
-  resumo.style.cssText = 'margin-top:0.25rem; font-size:0.88rem; color:#6b5a42;';
+  resumo.style.cssText = 'margin-top:0.25rem; font-size:0.88rem; color:var(--tema-texto-apagado, #6b5a42);';
   container.appendChild(resumo);
   atualizarResumoParcelasDespesa();
   atualizarAjudaValorPagoDespesa();
@@ -11984,7 +12247,7 @@ function gerarCamposParcelas() {
     // Linha de resumo: soma das parcelas x total, e quanto falta.
     const resumo = document.createElement('div');
     resumo.id = 'resumoParcelas';
-    resumo.style.cssText = 'margin-top:0.25rem; font-size:0.88rem; color:#6b5a42;';
+    resumo.style.cssText = 'margin-top:0.25rem; font-size:0.88rem; color:var(--tema-texto-apagado, #6b5a42);';
     container.appendChild(resumo);
   } else {
     container.style.display = 'none';
@@ -13633,7 +13896,7 @@ function atualizarValoresBuffet() {
       const orc = Number(dados.orcamentoTotal) || 0;
       if (somaMetas > 0) {
         const rodape = document.createElement('div');
-        rodape.style.cssText = 'margin-top:0.6rem; font-size:0.9rem; color:#6b5a42;';
+        rodape.style.cssText = 'margin-top:0.6rem; font-size:0.9rem; color:var(--tema-texto-apagado, #6b5a42);';
         let aviso = '';
         if (orc > 0 && somaMetas > orc) {
           aviso = ` <span style="color:var(--cor-erro);">⚠ As metas somam ${formatarMoeda(somaMetas - orc)} a MAIS que o orçamento total.</span>`;
@@ -14945,7 +15208,7 @@ blocoRsvp +
         // Bloco com acompanhantes — sempre visível
         if (qtdAcomp > 0) {
           const listaAc = document.createElement('div');
-          listaAc.style.cssText = 'margin-top:0.4rem; padding-left:0.8rem; border-left:2px solid var(--cor-champagne); font-size:0.88rem; color:#555;';
+          listaAc.style.cssText = 'margin-top:0.4rem; padding-left:0.8rem; border-left:2px solid var(--cor-champagne); font-size:0.88rem; color:var(--tema-texto-apagado, #555);';
           const itensAc = acompArr.map((a, i) => {
             const nomeA = a && a.nome ? a.nome : `Acompanhante ${i + 1}`;
             const partes = [];
@@ -15252,13 +15515,13 @@ blocoRsvp +
         });
         if (candidatosOutroLado.length > 0) {
           const h3 = document.createElement('h4');
-          h3.style.cssText = 'margin-top:1rem; margin-bottom:0.3rem; border-bottom:1px dashed #ccc; padding-bottom:0.2rem; color:#888;';
+          h3.style.cssText = 'margin-top:1rem; margin-bottom:0.3rem; border-bottom:1px dashed var(--tema-borda, #ccc); padding-bottom:0.2rem; color:var(--tema-texto-apagado, #888);';
           h3.textContent = `Candidatos do lado ${ladoOposto} (para par tradicional)`;
           cont.appendChild(h3);
           candidatosOutroLado.forEach(({ q }, i) => {
             const div = document.createElement('div');
             div.className = 'item-lista';
-            div.style.background = '#fafafa';
+            div.style.background = 'var(--tema-fundo-destaque, #fafafa)';
             const label = document.createElement('label');
             label.style.cssText = 'display:inline-flex; align-items:center; gap:0.5rem;';
             const cb = document.createElement('input');
@@ -15280,7 +15543,7 @@ blocoRsvp +
         btnPar.style.marginTop = '0.75rem';
         cont.appendChild(btnPar);
         const hint = document.createElement('small');
-        hint.style.cssText = 'display:block; color:#777; margin-top:0.4rem;';
+        hint.style.cssText = 'display:block; color:var(--tema-texto-apagado, #777); margin-top:0.4rem;';
         hint.textContent = 'Marque DOIS para formar um par (padrinho × madrinha). Sexo oposto é validado automaticamente.';
         cont.appendChild(hint);
       }
@@ -15621,7 +15884,7 @@ blocoRsvp +
         inp.onblur = function () { renomearCategoriaFornecedor(i, this.value); };
         inp.onkeydown = function (e) { if (e.key === 'Enter') this.blur(); };
         const info = document.createElement('span');
-        info.style.cssText = 'font-size:0.8rem; color:#999; min-width:96px; text-align:right;';
+        info.style.cssText = 'font-size:0.8rem; color:var(--tema-texto-apagado, #999); min-width:96px; text-align:right;';
         info.textContent = n > 0 ? `${n} fornecedor(es)` : 'sem uso';
         const btn = document.createElement('button');
         btn.textContent = 'Remover';
@@ -17187,6 +17450,7 @@ blocoRsvp +
           <button type="button" class="mobile-menu-item" data-mobile-acao="importarJson"><span class="mobile-menu-icone">${iconeSvg('enviar')}</span>Importar backup JSON</button>
           <button type="button" class="mobile-menu-item" data-mobile-acao="exportarPdf"><span class="mobile-menu-icone">${iconeSvg('documento')}</span>Exportar relatório PDF</button>
           <button type="button" class="mobile-menu-item" data-mobile-acao="backups"><span class="mobile-menu-icone">${iconeSvg('atualizar')}</span>Backups automáticos</button>
+          <button type="button" class="mobile-menu-item" id="mobileItemTema" data-mobile-acao="alternarTema"><span class="mobile-menu-icone" id="mobileIconeTema">${iconeSvg('sol')}</span><span id="mobileRotuloTema">Tema: claro</span></button>
           <button type="button" class="mobile-menu-item" id="mobileItemInstalarApp" data-mobile-acao="instalarApp" style="display:none;"><span class="mobile-menu-icone">${iconeSvg('instalar')}</span>Instalar app</button>
         </div>
         <div class="mobile-menu-grupo">
