@@ -2812,6 +2812,40 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
 .v4-subtabs button { min-height: 36px; }
 .v4-subtabs button.ativo { background: var(--ui-marca); border-color: var(--ui-marca); color: #fff; }
 
+/* ---------- Parcelas (formulário simplificado) ---------- */
+.ap-aviso-lembretes { display: flex; gap: .5rem; align-items: center; padding: .55rem .8rem; border-radius: var(--ui-raio-p); background: var(--ui-marca-sub); color: var(--ui-texto); font-size: .86rem; margin-bottom: .7rem; }
+.ap-cabecalho, .ap-linha { display: grid; grid-template-columns: minmax(110px,1.1fr) minmax(110px,1fr) minmax(115px,1fr) minmax(170px,1.6fr) 44px; gap: .5rem; align-items: center; }
+.ap-cabecalho { padding: 0 .9rem .3rem; font: 600 .78rem 'Inter', sans-serif; color: var(--ui-texto-2); }
+.ap-parcela { padding: .55rem .6rem; margin-bottom: .5rem; border-left: 4px solid var(--ui-borda); }
+.ap-parcela.paga { border-left-color: var(--ui-sucesso); }
+.ap-parcela.parcial { border-left-color: var(--ui-info); }
+.ap-parcela.vencida { border-left-color: var(--ui-erro); }
+.ap-parcela.cancelada { opacity: .65; }
+.ap-linha .form-group { margin: 0; min-width: 0; }
+.ap-linha input { width: 100%; box-sizing: border-box; }
+.ap-rotulo-campo { display: none; }
+.ap-pagamento { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; min-width: 0; }
+.ap-check { display: inline-flex; gap: .4rem; align-items: center; font-weight: 600; color: var(--ui-texto); white-space: nowrap; cursor: pointer; }
+.ap-check input { width: 18px; height: 18px; min-height: 0; margin: 0; }
+.ap-data-pagamento { max-width: 130px; }
+.ap-parcial { font-size: .84rem; font-weight: 600; color: var(--ui-info); }
+.ap-cancelada-txt { font-size: .84rem; font-weight: 600; color: var(--ui-texto-2); }
+.ap-mais-botao { width: 44px; min-height: 40px; border: 1px solid var(--ui-borda); border-radius: var(--ui-raio-p); background: var(--ui-cartao); color: var(--ui-texto); font-size: 1.2rem; cursor: pointer; }
+.ap-mais-botao[aria-expanded="true"] { background: var(--ui-marca-sub); }
+.ap-mais { margin-top: .6rem; padding-top: .6rem; border-top: 1px dashed var(--ui-borda); }
+.ap-lembrete-individual { margin: .3rem 0 .6rem; }
+.ap-lembrete-individual > summary { font-size: .86rem; color: var(--ui-texto-2); }
+.ap-cancelar { margin: .2rem 0; font-weight: 500; }
+@media (max-width: 700px) {
+  .ap-cabecalho { display: none; }
+  .ap-linha { grid-template-columns: 1fr 1fr 44px; }
+  .ap-linha > .form-group:nth-child(1) { grid-column: 1 / 3; }
+  .ap-linha > .ap-mais-botao { grid-column: 3; grid-row: 1; }
+  .ap-linha > .form-group:nth-child(3) { grid-column: 2 / 4; }
+  .ap-pagamento { grid-column: 1 / -1; }
+  .ap-rotulo-campo { display: block; font-size: .75rem; }
+}
+
 /* ---------- Avisos de vencimento ---------- */
 .avisos-aparelho { border: 1px solid var(--ui-borda); border-radius: var(--ui-raio-p); padding: .8rem 1rem; margin-bottom: 1.2rem; background: var(--ui-cartao); }
 .avisos-aparelho-linha { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
@@ -5213,7 +5247,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       compartilhar: '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
       sol: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
       lua: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z"/>',
-      automatico: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/>'
+      automatico: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/>',
+      'alerta-sino': '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'
     };
     function iconeSvg(nome, classe) {
       const corpo = ICONES_UI[nome];
@@ -16941,33 +16976,79 @@ blocoRsvp +
     window.atualizarResumoParcelasApagar = atualizarResumoParcelasApagar;
 
     // Parcelas: pagamento parcial, cancelamento e lembrete individual.
+    // Parcelas: na linha ficam só Parcela, Valor, Vencimento e "Já paga / Pago em".
+    // Os demais campos (valor pago parcial, modalidade, responsável, lembrete
+    // individual e cancelamento) ficam em "Mais opções" — mesmos data-campo,
+    // então leitura, cálculos e dados anteriores continuam idênticos.
     window.renderizarParcelasApagar=function(lista){
       const cont=document.getElementById('apListaParcelas');if(!cont)return; const arr=Array.isArray(lista)?lista:[];
       cont._parcelasOriginais = arr.map(p => ({...p}));
-      cont.innerHTML=arr.map((p,i)=>`<div class="item-lista" data-ap-parcela="${i}">
-        <div class="linha-campo label-acima" style="flex-wrap:wrap">
-          <div class="form-group" style="flex:1;min-width:120px"><label>Parcela</label><input data-campo="rotulo" value="${escV4(p.rotulo||((i===0&&p.entrada)?'Entrada':(i+1)+'ª parcela'))}"></div>
-          <div class="form-group" style="flex:1;min-width:125px"><label>Valor previsto</label><input data-campo="valor" value="${p.valor?formatarMoeda(p.valor):''}" oninput="aplicarMascaraMoeda(this)" onblur="finalizarCampoMoeda(this);apAoEditarValorParcela(${i})"></div>
-          <div class="form-group" style="flex:1;min-width:125px"><label>Valor pago</label><input data-campo="valorPago" value="${p.valorPago?formatarMoeda(p.valorPago):''}" oninput="aplicarMascaraMoeda(this)" onblur="finalizarCampoMoeda(this);atualizarResumoParcelasApagar()"></div>
-          <div class="form-group" style="flex:1;min-width:120px"><label>Vencimento</label><input data-campo="vencimento" value="${escV4(p.vencimento||'')}" placeholder="dd/mm/aaaa" oninput="aplicarMascaraData(this)" onblur="apAoEditarVencimento(${i})"></div>
-          <div class="form-group" style="flex:1;min-width:120px"><label>Pago em</label><input data-campo="pagamento" value="${escV4(p.pagamento||'')}" placeholder="dd/mm/aaaa" oninput="aplicarMascaraData(this)"></div>
+      const aviso=`<div class="ap-aviso-lembretes">${iconeSvg('alerta-sino')}<span>Avisos automáticos para todas as parcelas em aberto: <strong>7 dias antes</strong>, <strong>1 dia antes</strong> e <strong>depois de vencida</strong>.</span></div>`;
+      const cabecalho='<div class="ap-cabecalho" aria-hidden="true"><span>Parcela</span><span>Valor</span><span>Vencimento</span><span>Pagamento</span><span></span></div>';
+      cont.innerHTML=(arr.length?aviso+cabecalho:'')+arr.map((p,i)=>{
+        const valor=numeroFinanceiroPagamentoRapido(p.valor), pago=valorPagoParcelaRapida(p);
+        const quitada=!p.cancelada && valor>0 && pago>=valor-0.009, parcial=!p.cancelada && pago>0.009 && !quitada;
+        const situacao=situacaoParcelaV4(p);
+        const classe=p.cancelada?'cancelada':quitada?'paga':parcial?'parcial':(/vencid/i.test(situacao)?'vencida':'aberta');
+        const rotulo=p.rotulo||((i===0&&p.entrada)?'Entrada':(i+1)+'ª parcela');
+        return `<div class="item-lista ap-parcela ${classe}" data-ap-parcela="${i}">
+        <div class="ap-linha">
+          <div class="form-group"><label class="ap-rotulo-campo">Parcela</label><input data-campo="rotulo" aria-label="Parcela" value="${escV4(rotulo)}"></div>
+          <div class="form-group"><label class="ap-rotulo-campo">Valor</label><input data-campo="valor" aria-label="Valor da parcela" inputmode="numeric" value="${p.valor?formatarMoeda(p.valor):''}" oninput="aplicarMascaraMoeda(this)" onblur="finalizarCampoMoeda(this);apAoEditarValorParcela(${i})"></div>
+          <div class="form-group"><label class="ap-rotulo-campo">Vencimento</label><input data-campo="vencimento" aria-label="Vencimento" inputmode="numeric" value="${escV4(p.vencimento||'')}" placeholder="dd/mm/aaaa" oninput="aplicarMascaraData(this)" onblur="apAoEditarVencimento(${i})"></div>
+          <div class="ap-pagamento">
+            <label class="ap-check"><input type="checkbox" data-ap-paga ${quitada?'checked':''} ${p.cancelada?'disabled':''} onchange="apMarcarParcelaPaga(${i}, this.checked)"> ${quitada?'Paga em':'Já paga'}</label>
+            <input data-campo="pagamento" aria-label="Data do pagamento" inputmode="numeric" class="ap-data-pagamento" value="${escV4(p.pagamento||'')}" placeholder="dd/mm/aaaa" oninput="aplicarMascaraData(this)" style="${quitada?'':'display:none'}">
+            ${parcial?`<span class="ap-parcial">${formatarMoeda(pago)} de ${formatarMoeda(valor)} pagos</span>`:''}
+            ${p.cancelada?'<span class="ap-cancelada-txt">Cancelada</span>':''}
+          </div>
+          <button type="button" class="ap-mais-botao" aria-expanded="false" aria-controls="apMais${i}" title="Mais opções" onclick="apAlternarMaisOpcoes(${i}, this)">⋯</button>
         </div>
-        <div class="linha-campo label-acima" style="flex-wrap:wrap">
-          <div class="form-group" style="flex:1;min-width:150px"><label>Modalidade</label><select data-campo="modalidade">${['','À vista','Pix','Cartão de crédito','Cartão de crédito parcelado','Cartão de débito','Boleto'].map(v=>`<option ${v===(p.modalidade||'')?'selected':''}>${v}</option>`).join('')}</select></div>
-          <div class="form-group" style="flex:1;min-width:150px"><label>Responsável</label><select data-campo="pagador">${['','Noiva','Noivo','Noiva/Noivo','Terceiros'].map(v=>`<option ${v===(p.pagador||'')?'selected':''}>${v}</option>`).join('')}</select></div>
-          <div class="form-group" style="flex:1;min-width:150px"><label>Lembrete</label><select data-campo="lembreteAtivo"><option value="false">Desativado</option><option value="true" ${(p.lembrete||{}).ativo?'selected':''}>Ativado</option></select></div>
-          <div class="form-group" style="flex:1;min-width:120px"><label>Antecedência (dias)</label><input data-campo="lembreteAntecedencia" type="number" min="0" value="${Number((p.lembrete||{}).antecedencia??10)}"></div>
-          <div class="form-group" style="flex:1;min-width:130px"><label>Destinatário</label><select data-campo="lembreteDestinatario">${['Noiva','Noivo','Ambos'].map(v=>`<option ${v===((p.lembrete||{}).destinatario||'Ambos')?'selected':''}>${v}</option>`).join('')}</select></div>
+        <div class="ap-mais" id="apMais${i}" hidden>
+          <div class="linha-campo label-acima" style="flex-wrap:wrap">
+            <div class="form-group" style="flex:1;min-width:130px"><label>Valor pago (pagamento parcial)</label><input data-campo="valorPago" inputmode="numeric" value="${p.valorPago?formatarMoeda(p.valorPago):''}" oninput="aplicarMascaraMoeda(this)" onblur="finalizarCampoMoeda(this);apAoEditarValorPago(${i})"></div>
+            <div class="form-group" style="flex:1;min-width:150px"><label>Modalidade</label><select data-campo="modalidade">${['','À vista','Pix','Cartão de crédito','Cartão de crédito parcelado','Cartão de débito','Boleto'].map(v=>`<option ${v===(p.modalidade||'')?'selected':''}>${v}</option>`).join('')}</select></div>
+            <div class="form-group" style="flex:1;min-width:150px"><label>Quem pagou</label><select data-campo="pagador">${['','Noiva','Noivo','Noiva/Noivo','Terceiros'].map(v=>`<option ${v===(p.pagador||'')?'selected':''}>${v}</option>`).join('')}</select></div>
+          </div>
+          <details class="ap-lembrete-individual">
+            <summary>Lembrete por WhatsApp desta parcela (opcional)</summary>
+            <div class="linha-campo label-acima" style="flex-wrap:wrap">
+              <div class="form-group" style="flex:1;min-width:130px"><label>Lembrete</label><select data-campo="lembreteAtivo"><option value="false">Desativado</option><option value="true" ${(p.lembrete||{}).ativo?'selected':''}>Ativado</option></select></div>
+              <div class="form-group" style="flex:1;min-width:110px"><label>Antecedência (dias)</label><input data-campo="lembreteAntecedencia" type="number" min="0" value="${Number((p.lembrete||{}).antecedencia??10)}"></div>
+              <div class="form-group" style="flex:1;min-width:120px"><label>Destinatário</label><select data-campo="lembreteDestinatario">${['Noiva','Noivo','Ambos'].map(v=>`<option ${v===((p.lembrete||{}).destinatario||'Ambos')?'selected':''}>${v}</option>`).join('')}</select></div>
+            </div>
+          </details>
+          <label class="ap-check ap-cancelar"><input data-campo="cancelada" type="checkbox" ${p.cancelada?'checked':''} onchange="apAoEditarValorPago(${i})"> Parcela cancelada</label>
+          <small class="v4-campo-ajuda">Situação: ${escV4(situacao)}</small>
         </div>
-        <label style="display:flex;gap:6px;align-items:center"><input data-campo="cancelada" type="checkbox" ${p.cancelada?'checked':''}> Parcela cancelada</label>
-        <small class="v4-campo-ajuda">Situação: ${escV4(situacaoParcelaV4(p))}</small>
-      </div>`).join(''); atualizarResumoParcelasApagar();
+      </div>`;}).join(''); atualizarResumoParcelasApagar();
     };
+    window.apAlternarMaisOpcoes=function(i,botao){
+      const bloco=document.getElementById('apMais'+i); if(!bloco)return;
+      bloco.hidden=!bloco.hidden; botao.setAttribute('aria-expanded',String(!bloco.hidden));
+    };
+    // "Já paga": quita a parcela (valor pago = valor) e pede a data; desmarcar zera o pagamento.
+    window.apMarcarParcelaPaga=function(i,paga){
+      const linha=document.querySelector(`#apListaParcelas [data-ap-parcela="${i}"]`); if(!linha)return;
+      const campo=n=>linha.querySelector(`[data-campo="${n}"]`);
+      if(paga){
+        const valor=moedaParaNumero(campo('valor').value);
+        if(!(valor>0)){ notificar('Informe o valor da parcela antes de marcá-la como paga.','atencao'); linha.querySelector('[data-ap-paga]').checked=false; return; }
+        campo('valorPago').value=formatarMoeda(valor);
+        if(!dataValida(campo('pagamento').value)){ const h=new Date(); campo('pagamento').value=String(h.getDate()).padStart(2,'0')+'/'+String(h.getMonth()+1).padStart(2,'0')+'/'+h.getFullYear(); }
+      } else {
+        campo('valorPago').value=''; campo('pagamento').value='';
+      }
+      renderizarParcelasApagar(lerParcelasApagarDoForm());
+      const nova=document.querySelector(`#apListaParcelas [data-ap-parcela="${i}"] ${paga?'.ap-data-pagamento':'[data-ap-paga]'}`);
+      if(nova) nova.focus();
+    };
+    window.apAoEditarValorPago=function(){ renderizarParcelasApagar(lerParcelasApagarDoForm()); };
     function situacaoParcelaV4(p){ if(p.cancelada)return'Cancelada';const pago=Number(p.valorPago)||((p.pagamento&&dataValida(p.pagamento))?Number(p.valor)||0:0),valor=Number(p.valor)||0;if(pago>=valor&&valor>0)return'Paga';if(pago>0)return'Parcialmente paga';if(p.vencimento&&dataValida(p.vencimento)){const [d,m,a]=p.vencimento.split('/').map(Number),dt=new Date(a,m-1,d);dt.setHours(23,59,59,999);if(dt<new Date())return'Vencida';}return p.fixada?'Alterada manualmente':'Automática';}
     window.situacaoParcela=function(p){return situacaoParcelaV4(p);};
     window.lerParcelasApagarDoForm=function(){
       return Array.from(document.querySelectorAll('#apListaParcelas [data-ap-parcela]')).map((row,i)=>{const get=n=>row.querySelector(`[data-campo="${n}"]`);const val=n=>get(n)?get(n).value:'';const original=(document.getElementById('apListaParcelas')._parcelasOriginais||[])[i]||{};return{...original,
-        rotulo:val('rotulo')||((i+1)+'ª parcela'),valor:moedaParaNumero(val('valor')),valorPago:moedaParaNumero(val('valorPago')),vencimento:val('vencimento'),pagamento:val('pagamento'),modalidade:val('modalidade'),pagador:val('pagador'),
+        rotulo:val('rotulo')||((i+1)+'ª parcela'),valor:moedaParaNumero(val('valor')),valorPago:(row.querySelector('[data-ap-paga]')&&row.querySelector('[data-ap-paga]').checked&&!(get('cancelada')&&get('cancelada').checked))?moedaParaNumero(val('valor')):moedaParaNumero(val('valorPago')),vencimento:val('vencimento'),pagamento:val('pagamento'),modalidade:val('modalidade'),pagador:val('pagador'),
         fixada:!!original.fixada,cancelada:!!(get('cancelada')&&get('cancelada').checked),lembrete:{ativo:val('lembreteAtivo')==='true',antecedencia:Math.max(0,Number(val('lembreteAntecedencia') || 0)),destinatario:val('lembreteDestinatario')||'Ambos'}
       };});
     };
