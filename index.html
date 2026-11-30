@@ -25,6 +25,9 @@
   <!-- App instalável (PWA): ícone na tela inicial e abertura em tela cheia -->
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#7B5C1F">
+  <!-- Declara o esquema de cores do próprio sistema: impede que o navegador do
+       celular (modo escuro do Android/Samsung) escureça a página à força. -->
+  <meta name="color-scheme" content="only light">
   <script>
     // Tema (claro/escuro/automático) aplicado antes da primeira pintura.
     (function () {
@@ -35,6 +38,8 @@
         (preferencia === 'automatico' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
       document.documentElement.setAttribute('data-tema-preferencia', preferencia);
+      var meta = document.querySelector('meta[name="color-scheme"]');
+      if (meta) meta.setAttribute('content', escuro ? 'dark' : 'only light');
     })();
   </script>
   <link rel="icon" type="image/png" sizes="32x32" href="icones/favicon-32.png">
@@ -2927,6 +2932,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
    Última camada da cascata: tokens primeiro, depois componentes com cor
    fixa e, por fim, estilos escritos direto no HTML/JS (atributo style).
    ===================================================================== */
+:root[data-tema="claro"] { color-scheme: only light; }
 :root[data-tema="escuro"] {
   color-scheme: dark;
   /* cores aplicadas via JavaScript (no claro valem os padrões originais) */
@@ -5813,6 +5819,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       document.documentElement.setAttribute('data-tema-preferencia', preferencia);
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', escuro ? '#17140F' : '#7B5C1F');
+      const esquema = document.querySelector('meta[name="color-scheme"]');
+      if (esquema) esquema.setAttribute('content', escuro ? 'dark' : 'only light');
       const rotulo = ROTULOS_TEMA[preferencia];
       const botao = document.getElementById('botaoTema');
       if (botao) { botao.innerHTML = iconeSvg(ICONES_TEMA[preferencia]) + '<span>' + rotulo + '</span>'; botao.setAttribute('aria-label', rotulo); }
