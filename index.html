@@ -2800,6 +2800,10 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
 .v4-subtabs button { min-height: 36px; }
 .v4-subtabs button.ativo { background: var(--ui-marca); border-color: var(--ui-marca); color: #fff; }
 
+/* ---------- Instalar app ---------- */
+.passos-instalar { margin: .5rem 0 1rem; padding-left: 1.3rem; line-height: 1.7; }
+.passos-instalar .icone { width: 16px; height: 16px; vertical-align: -3px; color: var(--ui-info); }
+
 /* ---------- Notificações ---------- */
 .notificacao { border-radius: var(--ui-raio-p); }
 
@@ -2924,11 +2928,27 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         <button class="btn-secondary" onclick="exportarPdfConvidados()">Lista de convidados (PDF)</button>
         <button class="btn-secondary" onclick="exportarCsvDespesas()">Exportar despesas (CSV)</button>
         <button class="btn-secondary" onclick="abrirModalBackups()">Backups automáticos</button>
+        <button class="btn-secondary" id="botaoInstalarApp" onclick="instalarApp()" style="display:none;">Instalar app</button>
         <button class="btn-danger" onclick="abrirModalLimparDados()" style="margin-top:0.5rem;">Limpar dados</button>
       </div>
     </div>
     <span id="contadorSessao" class="contador-sessao" role="timer" aria-live="off" hidden>Sessão encerra em: <strong id="tempoSessao">05:00</strong></span>
     <button type="button" class="btn-secondary botao-sair" onclick="sairDoSistema()" title="Encerrar a sessão e voltar à tela de senha">Sair</button>
+  </div>
+
+  <!-- Modal: instalar o app no iPhone/iPad (o Safari não permite instalar por botão) -->
+  <div class="modal" id="modalInstalarApp" aria-hidden="true">
+    <div class="modal-content" style="max-width:440px;">
+      <button class="close-btn" aria-label="Fechar" onclick="fecharModal('modalInstalarApp', true)">&times;</button>
+      <h3>Instalar o app no iPhone</h3>
+      <ol class="passos-instalar">
+        <li>Abra este sistema no <strong>Safari</strong>.</li>
+        <li>Toque no botão <strong>Compartilhar</strong> <span id="iconeCompartilharInstalar" aria-hidden="true"></span> na barra do Safari.</li>
+        <li>Escolha <strong>“Adicionar à Tela de Início”</strong> e confirme em <strong>Adicionar</strong>.</li>
+      </ol>
+      <p class="v4-campo-ajuda">O ícone P&amp;F aparece na tela inicial. Ao abrir pela primeira vez, faça login novamente.</p>
+      <div class="actions"><button type="button" class="btn-primary" onclick="fecharModal('modalInstalarApp', true)">Entendi</button></div>
+    </div>
   </div>
 
   <!-- Modal de limpar dados (apaga TUDO — exige senha) -->
@@ -4961,7 +4981,9 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       baixar: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
       enviar: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>',
       documento: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
-      sair: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'
+      sair: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+      instalar: '<rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 6.5v7M9 10.5l3 3 3-3M10 18h4"/>',
+      compartilhar: '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'
     };
     function iconeSvg(nome, classe) {
       const corpo = ICONES_UI[nome];
@@ -5279,6 +5301,61 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     document.addEventListener('keydown', evento => {
       if (evento.key === 'Escape') toggleMenuExportar(true);
     });
+
+    // ===== Instalar app (PWA) =====
+    // Chrome/Edge/Android entregam o evento "beforeinstallprompt", guardado para
+    // abrir a instalação ao clicar em "Instalar app". O Safari do iPhone não tem
+    // esse evento: a opção mostra o passo a passo. Instalado, a opção some.
+    let _eventoInstalacaoApp = null;
+    function appJaInstalado() {
+      return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+    }
+    function aparelhoApple() {
+      const ua = navigator.userAgent || '';
+      return /iphone|ipad|ipod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    }
+    function atualizarOpcaoInstalarApp() {
+      const disponivel = !appJaInstalado() && (!!_eventoInstalacaoApp || aparelhoApple());
+      ['botaoInstalarApp', 'mobileItemInstalarApp'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = disponivel ? '' : 'none';
+      });
+    }
+    async function instalarApp() {
+      toggleMenuExportar(true);
+      if (_eventoInstalacaoApp) {
+        const evento = _eventoInstalacaoApp;
+        _eventoInstalacaoApp = null;   // o navegador só permite usar o pedido uma vez
+        try {
+          evento.prompt();
+          const escolha = await evento.userChoice;
+          if (escolha && escolha.outcome === 'dismissed') notificar('Instalação cancelada. A opção volta a aparecer quando o navegador permitir.', 'info');
+        } catch (erro) {
+          console.warn('Não foi possível abrir a instalação do app:', erro);
+          notificar('Não foi possível abrir a instalação. Use o menu do navegador › "Instalar app".', 'erro');
+        }
+        atualizarOpcaoInstalarApp();
+        return;
+      }
+      if (aparelhoApple()) {
+        const icone = document.getElementById('iconeCompartilharInstalar');
+        if (icone && !icone.firstChild) icone.innerHTML = iconeSvg('compartilhar');
+        abrirModal('modalInstalarApp');
+        return;
+      }
+      notificar('Para instalar, use o menu do navegador › "Instalar app" (ou o ícone de instalar na barra de endereço).', 'info');
+    }
+    window.addEventListener('beforeinstallprompt', evento => {
+      evento.preventDefault();
+      _eventoInstalacaoApp = evento;
+      atualizarOpcaoInstalarApp();
+    });
+    window.addEventListener('appinstalled', () => {
+      _eventoInstalacaoApp = null;
+      atualizarOpcaoInstalarApp();
+      notificar('App instalado. Ele já está na tela inicial / lista de apps.', 'sucesso');
+    });
+    window.addEventListener('load', atualizarOpcaoInstalarApp);
     // ===== Persistência básica =====
     // =====================================================================
     // CONFIG_SISTEMA — parâmetros centrais do sistema. Alterar valores aqui
@@ -17110,6 +17187,7 @@ blocoRsvp +
           <button type="button" class="mobile-menu-item" data-mobile-acao="importarJson"><span class="mobile-menu-icone">${iconeSvg('enviar')}</span>Importar backup JSON</button>
           <button type="button" class="mobile-menu-item" data-mobile-acao="exportarPdf"><span class="mobile-menu-icone">${iconeSvg('documento')}</span>Exportar relatório PDF</button>
           <button type="button" class="mobile-menu-item" data-mobile-acao="backups"><span class="mobile-menu-icone">${iconeSvg('atualizar')}</span>Backups automáticos</button>
+          <button type="button" class="mobile-menu-item" id="mobileItemInstalarApp" data-mobile-acao="instalarApp" style="display:none;"><span class="mobile-menu-icone">${iconeSvg('instalar')}</span>Instalar app</button>
         </div>
         <div class="mobile-menu-grupo">
           <button type="button" class="mobile-menu-item mobile-perigo" data-mobile-acao="sair"><span class="mobile-menu-icone">${iconeSvg('sair')}</span>Sair do sistema</button>
