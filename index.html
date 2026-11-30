@@ -27,7 +27,7 @@
   <meta name="theme-color" content="#7B5C1F">
   <!-- Declara o esquema de cores do próprio sistema: impede que o navegador do
        celular (modo escuro do Android/Samsung) escureça a página à força. -->
-  <meta name="color-scheme" content="only light">
+  <meta name="color-scheme" content="light dark">
   <script>
     // Tema (claro/escuro/automático) aplicado antes da primeira pintura.
     (function () {
@@ -39,7 +39,7 @@
       document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
       document.documentElement.setAttribute('data-tema-preferencia', preferencia);
       var meta = document.querySelector('meta[name="color-scheme"]');
-      if (meta) meta.setAttribute('content', escuro ? 'dark' : 'only light');
+      if (meta) meta.setAttribute('content', escuro ? 'dark light' : 'light dark');
     })();
   </script>
   <link rel="icon" type="image/png" sizes="32x32" href="icones/favicon-32.png">
@@ -2859,15 +2859,17 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
 .avisos-aparelho-estado[data-situacao="bloqueada"] { color: var(--ui-erro); }
 .chave-liga { flex: 1 1 240px; display: inline-flex; align-items: center; gap: .7rem; cursor: pointer; min-height: 44px; }
 .chave-liga input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.chave-trilho { position: relative; flex: none; width: 50px; height: 28px; border-radius: 999px; background: #C9C2B5; transition: background .2s; }
-.chave-trilho::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
-.chave-liga input:checked + .chave-trilho { background: var(--ui-sucesso); }
+.chave-trilho { position: relative; flex: none; width: 52px; height: 30px; border-radius: 999px; background: #B9B0A1; border: 2px solid #857B6B; box-sizing: border-box; transition: background .2s, border-color .2s; }
+.chave-trilho::after { content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .2s; }
+.chave-liga input:checked + .chave-trilho { background: var(--ui-sucesso); border-color: var(--ui-sucesso); }
 .chave-liga input:checked + .chave-trilho::after { transform: translateX(22px); }
 .chave-liga input:focus-visible + .chave-trilho { outline: 3px solid #2866A5; outline-offset: 2px; }
 .chave-liga input:disabled + .chave-trilho { opacity: .5; }
 .chave-liga input:disabled ~ .chave-rotulo { color: var(--ui-texto-2); }
 .chave-rotulo { font-weight: 600; color: var(--ui-texto); }
-[data-tema="escuro"] .chave-trilho { background: #4A4235; }
+[data-tema="escuro"] .chave-trilho { background: #5A5144; border-color: #9A8F7C; }
+.chave-rotulo strong[data-situacao="ativa"] { color: var(--ui-sucesso); }
+.chave-rotulo strong[data-situacao="bloqueada"] { color: var(--ui-erro); }
 
 /* ---------- Instalar app ---------- */
 .passos-instalar { margin: .5rem 0 1rem; padding-left: 1.3rem; line-height: 1.7; }
@@ -2945,7 +2947,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
    Última camada da cascata: tokens primeiro, depois componentes com cor
    fixa e, por fim, estilos escritos direto no HTML/JS (atributo style).
    ===================================================================== */
-:root[data-tema="claro"] { color-scheme: only light; }
+:root[data-tema="claro"] { color-scheme: light dark; }
+/* No tema claro os controles nativos (caixas, seletores, rolagem) ficam claros
+   mesmo com o celular em modo escuro. */
+[data-tema="claro"] :is(input, select, textarea, button) { color-scheme: only light; }
+@media (prefers-color-scheme: dark) { :root[data-tema="claro"] { color-scheme: light dark; } }
 :root[data-tema="escuro"] {
   color-scheme: dark;
   /* cores aplicadas via JavaScript (no claro valem os padrões originais) */
@@ -3749,8 +3755,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       <section id="secaoNotificacoes" class="secao" style="display:none;">
         <h3>Configurações e Notificações</h3>
         <div style="border:1px solid #e0a800; background:#fff8e1; border-radius:6px; padding:0.75rem; margin-bottom:1rem; font-size:0.88rem;">
-          <strong>Nada é enviado por esta tela.</strong> O navegador não roda com o sistema fechado.
-          A fila abaixo é a estrutura que um processo no servidor vai consumir quando existir.
+          <strong>Notificações no celular:</strong> ligue a chave em “Avisos de vencimento neste aparelho”, logo abaixo.
+          Os <strong>lembretes por WhatsApp</strong> (mais abaixo) ainda não são enviados: dependem de um serviço externo que não foi contratado.
         </div>
 
         <h4>Avisos de vencimento neste aparelho</h4>
@@ -3763,7 +3769,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
             <label class="chave-liga">
               <input type="checkbox" id="chaveNotificacoes" role="switch" onchange="alternarNotificacoesAparelho(this.checked)">
               <span class="chave-trilho" aria-hidden="true"></span>
-              <span class="chave-rotulo">Notificações neste aparelho</span>
+              <span class="chave-rotulo">Notificações neste aparelho: <strong id="chaveNotificacoesEstado">desligadas</strong></span>
             </label>
             <button type="button" class="btn-secondary" onclick="verificarAvisosParcelas(true)">Ver avisos agora</button>
           </div>
@@ -5773,6 +5779,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       estado.textContent = texto;
       estado.dataset.situacao = ligada ? 'ativa' : (bloqueada ? 'bloqueada' : 'desligada');
       if (chave) { chave.checked = ligada; chave.disabled = bloqueada; chave.setAttribute('aria-checked', String(ligada)); }
+      const palavra = document.getElementById('chaveNotificacoesEstado');
+      if (palavra) { palavra.textContent = ligada ? 'ligadas' : (bloqueada ? 'bloqueadas' : 'desligadas'); palavra.dataset.situacao = estado.dataset.situacao; }
     }
     async function alternarNotificacoesAparelho(ligar) {
       if (ligar) {
@@ -5892,7 +5900,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', escuro ? '#17140F' : '#7B5C1F');
       const esquema = document.querySelector('meta[name="color-scheme"]');
-      if (esquema) esquema.setAttribute('content', escuro ? 'dark' : 'only light');
+      if (esquema) esquema.setAttribute('content', escuro ? 'dark light' : 'light dark');
       const rotulo = ROTULOS_TEMA[preferencia];
       const botao = document.getElementById('botaoTema');
       if (botao) { botao.innerHTML = iconeSvg(ICONES_TEMA[preferencia]) + '<span>' + rotulo + '</span>'; botao.setAttribute('aria-label', rotulo); }
