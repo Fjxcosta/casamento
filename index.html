@@ -5707,6 +5707,9 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     }
     function iniciarAvisosParcelas() {
       atualizarEstadoNotificacoesAparelho();
+      if (notificacoesSuportadas() && Notification.permission === 'granted') {
+        inscreverNotificacoesPush().then(atualizarEstadoNotificacoesAparelho);
+      }
       setTimeout(() => verificarAvisosParcelas(false), 1500);
       if (!_timerAvisosParcelas) _timerAvisosParcelas = setInterval(() => verificarAvisosParcelas(false), 60 * 60 * 1000);
     }
@@ -5719,12 +5722,55 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         texto = aparelhoApple() && !appJaInstalado()
           ? 'No iPhone, as notificações funcionam com o app instalado (menu › Instalar app). Os avisos dentro do sistema continuam ativos.'
           : 'Este navegador não mostra notificações. Os avisos dentro do sistema continuam ativos.';
-      } else if (Notification.permission === 'granted') texto = '✓ Notificações ativadas neste aparelho.';
+      } else if (Notification.permission === 'granted') texto = statusPush() === 'ok'
+        ? '✓ Notificações ativadas neste aparelho, inclusive com o app fechado (todo dia às 8h).'
+        : '✓ Notificações ativadas ao abrir o app. Com o app fechado: ' + (pushSuportado() ? 'aguardando a configuração no servidor.' : 'não suportado neste navegador.');
       else if (Notification.permission === 'denied') texto = 'Notificações bloqueadas neste navegador. Libere nas configurações do site (ícone do cadeado) para ativar.';
       else { texto = 'Notificações ainda não ativadas neste aparelho.'; mostrarBotao = true; }
       estado.textContent = texto;
       if (botao) botao.style.display = mostrarBotao ? '' : 'none';
     }
+    // ===== Notificações com o app fechado (push) =====
+    // O aparelho se cadastra uma vez (tabela push_inscricoes); a função
+    // agendada no Supabase envia os avisos todo dia, mesmo com o app fechado.
+    // Se a função ainda não estiver publicada, nada quebra: ficam os avisos ao abrir.
+    // Calculado no uso: SUPABASE_URL é declarado mais adiante neste script.
+    function urlFuncaoAvisos() { return SUPABASE_URL + '/functions/v1/avisos-parcelas'; }
+    const CHAVE_STATUS_PUSH = 'gestaoCasamento_pushStatus';
+    function pushSuportado() { return 'serviceWorker' in navigator && 'PushManager' in window && notificacoesSuportadas(); }
+    function base64UrlParaBytes(texto) {
+      const b64 = (texto + '='.repeat((4 - texto.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/');
+      return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    }
+    function statusPush() { try { return localStorage.getItem(CHAVE_STATUS_PUSH) || ''; } catch (erro) { console.warn('Status de push indisponível:', erro); return ''; } }
+    function gravarStatusPush(v) { try { localStorage.setItem(CHAVE_STATUS_PUSH, v); } catch (erro) { console.warn('Não foi possível guardar o status de push:', erro); } }
+    async function inscreverNotificacoesPush() {
+      if (!pushSuportado() || Notification.permission !== 'granted' || !supabaseClient) return 'indisponivel';
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        let inscricao = await reg.pushManager.getSubscription();
+        if (!inscricao) {
+          const resposta = await fetch(urlFuncaoAvisos() + '?acao=chave');
+          if (!resposta.ok) throw new Error('função de avisos não publicada (HTTP ' + resposta.status + ')');
+          const { publicKey } = await resposta.json();
+          if (!publicKey) throw new Error('chave pública ausente');
+          inscricao = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlParaBytes(publicKey) });
+        }
+        const j = inscricao.toJSON();
+        const { error } = await supabaseClient.from('push_inscricoes').upsert({
+          endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth,
+          aparelho: (navigator.userAgent || '').slice(0, 160), atualizado_em: new Date().toISOString()
+        }, { onConflict: 'endpoint' });
+        if (error) throw error;
+        gravarStatusPush('ok');
+        return 'ok';
+      } catch (erro) {
+        console.warn('Notificações com o app fechado indisponíveis por enquanto:', erro);
+        gravarStatusPush('pendente');
+        return 'falhou';
+      }
+    }
+
     async function ativarNotificacoesAparelho() {
       if (!notificacoesSuportadas()) { atualizarEstadoNotificacoesAparelho(); return; }
       try {
@@ -5732,7 +5778,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         atualizarEstadoNotificacoesAparelho();
         if (resultado === 'granted') {
           await notificarAparelho('Notificações ativadas', 'Você será avisado dos vencimentos das parcelas do casamento.', 'teste-notificacao');
-          notificar('Notificações ativadas neste aparelho.', 'sucesso');
+          const push = await inscreverNotificacoesPush();
+          atualizarEstadoNotificacoesAparelho();
+          notificar(push === 'ok'
+            ? 'Notificações ativadas neste aparelho, inclusive com o app fechado.'
+            : 'Notificações ativadas neste aparelho (ao abrir o app). O envio com o app fechado ainda não está disponível.', 'sucesso');
         } else {
           notificar('As notificações não foram permitidas. Os avisos dentro do sistema continuam ativos.', 'atencao');
         }

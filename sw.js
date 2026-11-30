@@ -6,7 +6,7 @@
 //  - Ícones, imagem do login e manifesto: cache primeiro (mudam raramente).
 //  - Nada de outros domínios é guardado: Supabase, CDN e fontes passam direto,
 //    então dados do casamento nunca ficam no cache do aparelho.
-const VERSAO = 'casamento-pwa-v2';
+const VERSAO = 'casamento-pwa-v3';
 const ESTATICOS = ['./', './index.html', './manifest.webmanifest', './assets/login-igreja.jpg',
   './icones/icone-192.png', './icones/icone-512.png', './icones/icone-maskable-512.png',
   './icones/apple-touch-icon.png', './icones/favicon-32.png'];
@@ -46,6 +46,17 @@ self.addEventListener('fetch', evento => {
       return resposta;
     }))
   );
+});
+
+// Notificação enviada pelo servidor (função avisos-parcelas), mesmo com o app fechado.
+self.addEventListener('push', evento => {
+  let msg = {};
+  try { msg = evento.data ? evento.data.json() : {}; }
+  catch (erro) { msg = { corpo: evento.data ? evento.data.text() : '' }; }
+  evento.waitUntil(self.registration.showNotification(msg.titulo || 'Casamento Paula & Fábio', {
+    body: msg.corpo || 'Há parcelas do casamento para conferir.',
+    tag: msg.tag || 'parcelas', icon: 'icones/icone-192.png', badge: 'icones/icone-192.png', lang: 'pt-BR'
+  }));
 });
 
 // Toque na notificação de vencimento: abre (ou traz para frente) o app.
