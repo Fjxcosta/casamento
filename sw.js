@@ -6,7 +6,7 @@
 //  - Ícones, imagem do login e manifesto: cache primeiro (mudam raramente).
 //  - Nada de outros domínios é guardado: Supabase, CDN e fontes passam direto,
 //    então dados do casamento nunca ficam no cache do aparelho.
-const VERSAO = 'casamento-pwa-v1';
+const VERSAO = 'casamento-pwa-v2';
 const ESTATICOS = ['./', './index.html', './manifest.webmanifest', './assets/login-igreja.jpg',
   './icones/icone-192.png', './icones/icone-512.png', './icones/icone-maskable-512.png',
   './icones/apple-touch-icon.png', './icones/favicon-32.png'];
@@ -45,5 +45,16 @@ self.addEventListener('fetch', evento => {
       if (resposta.ok) { const copia = resposta.clone(); caches.open(VERSAO).then(c => c.put(req, copia)); }
       return resposta;
     }))
+  );
+});
+
+// Toque na notificação de vencimento: abre (ou traz para frente) o app.
+self.addEventListener('notificationclick', evento => {
+  evento.notification.close();
+  evento.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(janelas => {
+      const aberta = janelas.find(j => j.url.startsWith(self.registration.scope));
+      return aberta ? aberta.focus() : self.clients.openWindow('./');
+    })
   );
 });

@@ -2812,6 +2812,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
 .v4-subtabs button { min-height: 36px; }
 .v4-subtabs button.ativo { background: var(--ui-marca); border-color: var(--ui-marca); color: #fff; }
 
+/* ---------- Avisos de vencimento ---------- */
+.avisos-aparelho { border: 1px solid var(--ui-borda); border-radius: var(--ui-raio-p); padding: .8rem 1rem; margin-bottom: 1.2rem; background: var(--ui-cartao); }
+.avisos-aparelho-linha { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.avisos-aparelho-linha span { flex: 1 1 240px; font-size: .9rem; color: var(--ui-texto); }
+
 /* ---------- Instalar app ---------- */
 .passos-instalar { margin: .5rem 0 1rem; padding-left: 1.3rem; line-height: 1.7; }
 .passos-instalar .icone { width: 16px; height: 16px; vertical-align: -3px; color: var(--ui-info); }
@@ -3693,6 +3698,19 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         <div style="border:1px solid #e0a800; background:#fff8e1; border-radius:6px; padding:0.75rem; margin-bottom:1rem; font-size:0.88rem;">
           <strong>Nada é enviado por esta tela.</strong> O navegador não roda com o sistema fechado.
           A fila abaixo é a estrutura que um processo no servidor vai consumir quando existir.
+        </div>
+
+        <h4>Avisos de vencimento neste aparelho</h4>
+        <div class="avisos-aparelho">
+          <p class="v4-campo-ajuda" style="margin-top:0">
+            Ao abrir o sistema, você é avisado das parcelas em aberto que vencem em <strong>até 7 dias</strong>,
+            que vencem <strong>amanhã ou hoje</strong> e das que <strong>venceram</strong>. Cada aviso aparece uma vez por etapa.
+          </p>
+          <div class="avisos-aparelho-linha">
+            <span id="estadoNotificacoesAparelho" role="status">Verificando…</span>
+            <button type="button" class="btn-secondary" id="botaoAtivarNotificacoes" onclick="ativarNotificacoesAparelho()">Ativar notificações</button>
+            <button type="button" class="btn-secondary" onclick="verificarAvisosParcelas(true)">Ver avisos agora</button>
+          </div>
         </div>
 
         <h4>Contatos e preferências</h4>
@@ -5569,6 +5587,126 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     });
     window.addEventListener('load', atualizarOpcaoInstalarApp);
 
+    // ===== Avisos de vencimento de parcelas =====
+    // Etapas: "semana" (vence em 2 a 7 dias), "vespera" (amanhã ou hoje) e
+    // "vencida" (já venceu). Cada parcela avisa uma vez por etapa neste
+    // aparelho (registro em localStorage). Valores vêm das mesmas funções do
+    // Financeiro (saldoParcelaRapida): parcela paga não gera aviso.
+    const CHAVE_AVISOS_PARCELAS = 'gestaoCasamento_avisosParcelas';
+    let _timerAvisosParcelas = null;
+    function diasAteVencimento(dataBr, hoje = new Date()) {
+      if (!dataValida(dataBr)) return null;
+      const [d, m, a] = dataBr.split('/').map(Number);
+      return Math.round((Date.UTC(a, m - 1, d) - Date.UTC(hoje.getFullYear(), hoje.getMonth(), hoje.getDate())) / 86400000);
+    }
+    function parcelasParaAvisar(hoje = new Date()) {
+      const avisos = [];
+      (dados.despesas || []).forEach((despesa, di) => {
+        if (!despesa || /cancel/i.test(String(despesa.status || ''))) return;
+        (despesa.parcelas || []).forEach((parcela, pi) => {
+          if (!parcela || parcela.cancelada || saldoParcelaRapida(parcela) <= 0.009) return;
+          const dias = diasAteVencimento(parcela.vencimento, hoje);
+          if (dias === null || dias > 7) return;
+          const etapa = dias >= 2 ? 'semana' : (dias >= 0 ? 'vespera' : 'vencida');
+          const quando = dias > 1 ? `vence em ${dias} dias` : dias === 1 ? 'vence amanhã' : dias === 0 ? 'vence hoje'
+            : `venceu há ${-dias} dia${dias === -1 ? '' : 's'}`;
+          const rotulo = parcela.rotulo || (pi === 0 && parcela.entrada ? 'Entrada' : `${pi + 1}ª parcela`);
+          avisos.push({
+            chave: (parcela._idLembrete || `${di}:${pi}:${parcela.vencimento}`) + ':' + etapa,
+            etapa, dias,
+            texto: `${despesa.descricao || 'Despesa'} — ${rotulo} de ${formatarMoeda(saldoParcelaRapida(parcela))} ${quando} (${parcela.vencimento}).`
+          });
+        });
+      });
+      return avisos.sort((a, b) => a.dias - b.dias);
+    }
+    function avisosJaMostrados() {
+      try { return JSON.parse(localStorage.getItem(CHAVE_AVISOS_PARCELAS) || '{}') || {}; }
+      catch (erro) { console.warn('Registro de avisos ilegível; será recriado:', erro); return {}; }
+    }
+    function registrarAvisosMostrados(chaves) {
+      const registro = avisosJaMostrados();
+      const agora = Date.now();
+      chaves.forEach(c => { registro[c] = agora; });
+      const enxuto = Object.fromEntries(Object.entries(registro).sort((a, b) => b[1] - a[1]).slice(0, 400));
+      try { localStorage.setItem(CHAVE_AVISOS_PARCELAS, JSON.stringify(enxuto)); }
+      catch (erro) { console.warn('Não foi possível registrar os avisos mostrados:', erro); }
+    }
+    function notificacoesSuportadas() { return typeof window.Notification === 'function'; }
+    async function notificarAparelho(titulo, corpo, etiqueta) {
+      if (!notificacoesSuportadas() || Notification.permission !== 'granted') return false;
+      const opcoes = { body: corpo, tag: etiqueta, icon: 'icones/icone-192.png', badge: 'icones/icone-192.png', lang: 'pt-BR' };
+      try {
+        if ('serviceWorker' in navigator) {
+          const reg = await navigator.serviceWorker.getRegistration();
+          if (reg) { await reg.showNotification(titulo, opcoes); return true; }
+        }
+        new Notification(titulo, opcoes);
+        return true;
+      } catch (erro) {
+        console.warn('Notificação do aparelho indisponível:', erro);
+        return false;
+      }
+    }
+    // mostrarTodos = true: botão "Ver avisos agora" (mostra também os já vistos).
+    async function verificarAvisosParcelas(mostrarTodos) {
+      if (typeof dados === 'undefined' || !Array.isArray(dados.despesas)) return;
+      const todos = parcelasParaAvisar();
+      const vistos = avisosJaMostrados();
+      const novos = mostrarTodos ? todos : todos.filter(a => !vistos[a.chave]);
+      if (!novos.length) {
+        if (mostrarTodos) notificar('Nenhuma parcela vencida ou vencendo nos próximos 7 dias.', 'info');
+        return;
+      }
+      const vencidas = novos.filter(a => a.etapa === 'vencida');
+      const resumo = vencidas.length
+        ? `${vencidas.length} parcela(s) vencida(s)` + (novos.length > vencidas.length ? ` e ${novos.length - vencidas.length} vencendo em breve` : '')
+        : `${novos.length} parcela(s) vencendo em breve`;
+      notificar(resumo + ':\n' + novos.slice(0, 5).map(a => '• ' + a.texto).join('\n') +
+        (novos.length > 5 ? `\n… e mais ${novos.length - 5}. Veja em Financeiro.` : ''), vencidas.length ? 'erro' : 'atencao');
+      if (!mostrarTodos) {
+        if (novos.length === 1) await notificarAparelho('Parcela do casamento', novos[0].texto, novos[0].chave);
+        else await notificarAparelho('Parcelas do casamento: ' + resumo, novos.slice(0, 3).map(a => a.texto).join('\n'), 'parcelas-resumo');
+        registrarAvisosMostrados(novos.map(a => a.chave));
+      }
+    }
+    function iniciarAvisosParcelas() {
+      atualizarEstadoNotificacoesAparelho();
+      setTimeout(() => verificarAvisosParcelas(false), 1500);
+      if (!_timerAvisosParcelas) _timerAvisosParcelas = setInterval(() => verificarAvisosParcelas(false), 60 * 60 * 1000);
+    }
+    function atualizarEstadoNotificacoesAparelho() {
+      const estado = document.getElementById('estadoNotificacoesAparelho');
+      const botao = document.getElementById('botaoAtivarNotificacoes');
+      if (!estado) return;
+      let texto, mostrarBotao = false;
+      if (!notificacoesSuportadas()) {
+        texto = aparelhoApple() && !appJaInstalado()
+          ? 'No iPhone, as notificações funcionam com o app instalado (menu › Instalar app). Os avisos dentro do sistema continuam ativos.'
+          : 'Este navegador não mostra notificações. Os avisos dentro do sistema continuam ativos.';
+      } else if (Notification.permission === 'granted') texto = '✓ Notificações ativadas neste aparelho.';
+      else if (Notification.permission === 'denied') texto = 'Notificações bloqueadas neste navegador. Libere nas configurações do site (ícone do cadeado) para ativar.';
+      else { texto = 'Notificações ainda não ativadas neste aparelho.'; mostrarBotao = true; }
+      estado.textContent = texto;
+      if (botao) botao.style.display = mostrarBotao ? '' : 'none';
+    }
+    async function ativarNotificacoesAparelho() {
+      if (!notificacoesSuportadas()) { atualizarEstadoNotificacoesAparelho(); return; }
+      try {
+        const resultado = await Notification.requestPermission();
+        atualizarEstadoNotificacoesAparelho();
+        if (resultado === 'granted') {
+          await notificarAparelho('Notificações ativadas', 'Você será avisado dos vencimentos das parcelas do casamento.', 'teste-notificacao');
+          notificar('Notificações ativadas neste aparelho.', 'sucesso');
+        } else {
+          notificar('As notificações não foram permitidas. Os avisos dentro do sistema continuam ativos.', 'atencao');
+        }
+      } catch (erro) {
+        console.warn('Falha ao pedir permissão de notificação:', erro);
+        notificar('Não foi possível ativar as notificações neste navegador.', 'erro');
+      }
+    }
+
     // ===== Tema claro / escuro / automático =====
     // Preferência por aparelho (localStorage). "Automático" segue o sistema.
     const CHAVE_TEMA = 'gestaoCasamento_tema';
@@ -6499,6 +6637,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       if (tela) tela.style.display = 'none';
       iniciarHeartbeat();
       iniciarMonitorInatividade();
+      iniciarAvisosParcelas();
     }
 
     // Atualiza automaticamente o código sequencial de todos os lançamentos.
@@ -16586,7 +16725,7 @@ blocoRsvp +
       if(id==='secaoMesas') listarMesas();
       if(id==='secaoFinanceiro') mostrarPainelFinanceiroV4('orcamentador');
       if(id==='secaoSite' && typeof carregarCamposSite==='function')carregarCamposSite();
-      if(id==='secaoNotificacoes'){ carregarConfigNotificacoes(); renderizarFilaNotificacoes(); }
+      if(id==='secaoNotificacoes'){ carregarConfigNotificacoes(); renderizarFilaNotificacoes(); atualizarEstadoNotificacoesAparelho(); }
     };
 
     window.selecionarGrupoPessoasV4 = function(g){ paginaPessoasV8=0; filtroPessoasV4.grupo=g; filtroPessoasV4.lado=''; listarConvidados(); };
