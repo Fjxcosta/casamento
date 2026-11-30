@@ -27,7 +27,7 @@
   <meta name="theme-color" content="#7B5C1F">
   <!-- Declara o esquema de cores do próprio sistema: impede que o navegador do
        celular (modo escuro do Android/Samsung) escureça a página à força. -->
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="only light">
   <script>
     // Tema (claro/escuro/automático) aplicado antes da primeira pintura.
     (function () {
@@ -39,7 +39,7 @@
       document.documentElement.setAttribute('data-tema', escuro ? 'escuro' : 'claro');
       document.documentElement.setAttribute('data-tema-preferencia', preferencia);
       var meta = document.querySelector('meta[name="color-scheme"]');
-      if (meta) meta.setAttribute('content', escuro ? 'dark light' : 'light dark');
+      if (meta) meta.setAttribute('content', escuro ? 'dark' : 'only light');
     })();
   </script>
   <link rel="icon" type="image/png" sizes="32x32" href="icones/favicon-32.png">
@@ -2655,8 +2655,8 @@
   --cor-primaria: #7B5C1F;
   --cor-bronze: #7B5C1F;
   --cor-botao: #7B5C1F;
-  /* Neutros */
-  --ui-fundo: #F7F5F1;
+  /* Neutros — fundo branco no tema claro */
+  --ui-fundo: #FFFFFF;
   --ui-cartao: #FFFFFF;
   --ui-texto: #22252B;
   --ui-texto-2: #565B63;
@@ -2676,7 +2676,7 @@
 }
 @media (pointer: coarse) { :root { --ui-altura-controle: 44px; } }
 
-body { background-color: var(--ui-fundo); color: var(--ui-texto); }
+body { background-color: var(--ui-fundo); background-image: none; color: var(--ui-texto); }
 
 /* ---------- Tipografia ---------- */
 button, input, select, textarea { font-family: 'Inter', system-ui, sans-serif; }
@@ -2947,11 +2947,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
    Última camada da cascata: tokens primeiro, depois componentes com cor
    fixa e, por fim, estilos escritos direto no HTML/JS (atributo style).
    ===================================================================== */
-:root[data-tema="claro"] { color-scheme: light dark; }
-/* No tema claro os controles nativos (caixas, seletores, rolagem) ficam claros
-   mesmo com o celular em modo escuro. */
-[data-tema="claro"] :is(input, select, textarea, button) { color-scheme: only light; }
-@media (prefers-color-scheme: dark) { :root[data-tema="claro"] { color-scheme: light dark; } }
+:root[data-tema="claro"] { color-scheme: only light; }
 :root[data-tema="escuro"] {
   color-scheme: dark;
   /* cores aplicadas via JavaScript (no claro valem os padrões originais) */
@@ -3760,7 +3756,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         </div>
 
         <h4>Avisos de vencimento neste aparelho</h4>
-        <div class="avisos-aparelho">
+        <div class="avisos-aparelho" data-fora-do-formulario>
           <p class="v4-campo-ajuda" style="margin-top:0">
             Ao abrir o sistema, você é avisado das parcelas em aberto que vencem em <strong>até 7 dias</strong>,
             que vencem <strong>amanhã ou hoje</strong> e das que <strong>venceram</strong>. Cada aviso aparece uma vez por etapa.
@@ -5491,6 +5487,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       campos.forEach(c => {
         // ignora o input de arquivo (importar JSON)
         if (c.type === 'file') return;
+        // Controles que agem na hora (ex.: chave de notificações) não são "alterações a salvar".
+        if (c.closest('[data-fora-do-formulario]')) return;
         const valor = /^(checkbox|radio)$/.test(c.type) ? c.checked : c.value;
         valores.push([c.id || c.name || '', valor]);
       });
@@ -5768,8 +5766,10 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       } else if (Notification.permission === 'denied') {
         bloqueada = true;
         texto = 'Bloqueadas pelo celular. Libere em Configurações › Apps › (este app/navegador) › Notificações e volte aqui.';
-      } else if (notificacoesDesligadasAqui() || Notification.permission !== 'granted') {
+      } else if (notificacoesDesligadasAqui()) {
         texto = 'Desligadas neste aparelho. Os avisos dentro do sistema continuam aparecendo ao abrir o app.';
+      } else if (Notification.permission !== 'granted') {
+        texto = 'Desligadas: o celular ainda não deu permissão. Ligue a chave e toque em "Permitir" na pergunta do celular. A chave salva sozinha, não precisa de outro botão.';
       } else {
         ligada = true;
         texto = statusPush() === 'ok'
@@ -5870,7 +5870,9 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
             ? 'Notificações ativadas neste aparelho, inclusive com o app fechado.'
             : 'Notificações ativadas neste aparelho (ao abrir o app). O envio com o app fechado ainda não está disponível.', 'sucesso');
         } else {
-          notificar('As notificações não foram permitidas. Os avisos dentro do sistema continuam ativos.', 'atencao');
+          gravarStatusPush('');
+          notificar('O celular não liberou as notificações. Toque na chave de novo e escolha "Permitir". ' +
+            'Se a pergunta não aparecer, libere em Configurações do Android › Apps › (o app do casamento ou o navegador) › Notificações.', 'atencao');
         }
       } catch (erro) {
         console.warn('Falha ao pedir permissão de notificação:', erro);
@@ -5900,7 +5902,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute('content', escuro ? '#17140F' : '#7B5C1F');
       const esquema = document.querySelector('meta[name="color-scheme"]');
-      if (esquema) esquema.setAttribute('content', escuro ? 'dark light' : 'light dark');
+      if (esquema) esquema.setAttribute('content', escuro ? 'dark' : 'only light');
       const rotulo = ROTULOS_TEMA[preferencia];
       const botao = document.getElementById('botaoTema');
       if (botao) { botao.innerHTML = iconeSvg(ICONES_TEMA[preferencia]) + '<span>' + rotulo + '</span>'; botao.setAttribute('aria-label', rotulo); }
@@ -18405,7 +18407,7 @@ blocoRsvp +
    document.querySelectorAll('.v4-subtabs').forEach(nav=>{if(nav.previousElementSibling?.classList.contains('ux-dica-abas'))return;const dica=document.createElement('p');dica.className='ux-dica-abas';dica.textContent='Deslize as abas para ver todas as opções →';nav.before(dica);});
  }
  function atualizarFiltros(){document.querySelectorAll('.ux-filtros').forEach(box=>{const campos=Array.from(box.querySelectorAll('input,select')).filter(e=>e.value);const sum=box.querySelector('summary');sum.textContent='Filtrar '+box.dataset.nome+(campos.length?' · '+campos.length+' ativo(s)':'');let resumo=box.querySelector('.ux-filtros-resumo');if(!resumo){resumo=document.createElement('span');resumo.className='ux-filtros-resumo';box.append(resumo);}resumo.textContent=campos.length?campos.map(e=>e.tagName==='SELECT'?e.selectedOptions[0]?.textContent:e.value).join(' · '):'Todos os resultados';});}
- document.addEventListener('input',e=>{const sec=e.target.closest('.secao');if(!sec)return;const status=sec.querySelector('.ux-form-estado');if(status&&!e.target.closest('.ux-filtros')){pendentes.add(sec.id);status.textContent='Alterações não salvas';status.dataset.pendente='true';}});
+ document.addEventListener('input',e=>{const sec=e.target.closest('.secao');if(!sec||e.target.closest('[data-fora-do-formulario]'))return;const status=sec.querySelector('.ux-form-estado');if(status&&!e.target.closest('.ux-filtros')){pendentes.add(sec.id);status.textContent='Alterações não salvas';status.dataset.pendente='true';}});
  document.addEventListener('change',atualizarFiltros);
  const secaoBase=mostrarSecao;mostrarSecao=function(id){if(secaoAtual===id&&pendentes.has(id))return;if(secaoAtual!==id&&!descartarAtual())return;const r=secaoBase.apply(this,arguments);secaoAtual=id;marcarNavegacao();formularios();prepararFiltros();atualizarFiltros();return r;};
  const fecharBase=fecharModal;fecharModal=function(id){if(id==='modalMeuCasamento'&&!descartarAtual())return;const r=fecharBase.apply(this,arguments);if(id==='modalMeuCasamento'&&document.getElementById(id).style.display==='none'){secaoAtual='';marcarNavegacao();}return r;};
