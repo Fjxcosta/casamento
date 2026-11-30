@@ -22,6 +22,15 @@
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Gestão de Casamento — Versão 4 Integrada</title>
+  <!-- App instalável (PWA): ícone na tela inicial e abertura em tela cheia -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#7B5C1F">
+  <link rel="icon" type="image/png" sizes="32x32" href="icones/favicon-32.png">
+  <link rel="apple-touch-icon" href="icones/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Paula &amp; Fábio">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- Fontes da identidade visual: Cinzel (títulos), Great Vibes (script do monograma), Inter (corpo) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17684,6 +17693,14 @@ blocoRsvp +
  const gerarBase=gerarSitePublico;gerarSitePublico=function(){if(pendentes.has('secaoSite')){notificar('Salve as alterações do site antes de visualizar ou baixar.');return;}return gerarBase.apply(this,arguments);};
  montarNavegacao();
 })();
+</script>
+<script>
+  // Registra o app instalável. Se o navegador não suportar, o sistema funciona normalmente pelo link.
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(erro => console.warn('App instalável indisponível neste navegador:', erro));
+    });
+  }
 </script>
 </body>
 
