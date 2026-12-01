@@ -2734,7 +2734,23 @@ textarea { border-color: #D6CFC2; border-radius: var(--ui-raio-p); }
 
 /* ---------- Cabeçalho e barra superior ---------- */
 header { padding: 1rem 1rem .9rem; box-shadow: inset 0 -1px 0 0 var(--cor-champagne); }
-#monogramaHeader { max-height: 56px; }
+/* Monograma em selo: PF dourado dentro de um aro duplo, sem a caixa branca. */
+#monogramaHeader {
+  box-sizing: border-box; width: 96px; height: 96px; max-height: none; object-fit: contain;
+  padding: 15px 12px 17px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 40%, #FFFFFF 0%, #FBF6EA 100%);
+  border: 1px solid #D4B261;
+  box-shadow: 0 0 0 4px #FFFFFF, 0 0 0 5px rgba(212,178,97,.6), 0 8px 22px rgba(120,90,30,.16);
+}
+header { background-color: #FFFFFF; }
+.selo-mob { display: none; }
+#mobileBtnVoltar[hidden] { display: none; }
+#mobileBtnVoltar[hidden] + .selo-mob {
+  display: block; width: 38px; height: 38px; flex: none; box-sizing: border-box; object-fit: contain;
+  padding: 5px 4px 6px; margin-right: 10px; border-radius: 50%; cursor: pointer;
+  background: radial-gradient(circle at 50% 40%, #FFFFFF, #FBF6EA);
+  border: 1px solid #D4B261; box-shadow: 0 0 0 2px #FFFFFF, 0 0 0 3px rgba(212,178,97,.5);
+}
 header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font-size: .8rem; color: #6A5326; }
 .barra-dados {
   position: sticky; top: 0; z-index: 900;
@@ -2991,7 +3007,14 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
 [data-tema="escuro"] body { background: var(--ui-fundo); background-image: none; color: var(--ui-texto); }
 [data-tema="escuro"] header { background: #1B1813; }
 [data-tema="escuro"] header h1, [data-tema="escuro"] header .contador { color: var(--ui-marca); }
-[data-tema="escuro"] #monogramaHeader { background: #F5EEDF; border-radius: 10px; padding: 3px; }
+[data-tema="escuro"] #monogramaHeader {
+  background: radial-gradient(circle at 50% 40%, #2C261C 0%, #1B1813 100%);
+  box-shadow: 0 0 0 4px #1B1813, 0 0 0 5px rgba(212,178,97,.55), 0 8px 22px rgba(0,0,0,.4);
+}
+[data-tema="escuro"] #mobileBtnVoltar[hidden] + .selo-mob {
+  background: radial-gradient(circle at 50% 40%, #2C261C, #1B1813);
+  box-shadow: 0 0 0 2px #1B1813, 0 0 0 3px rgba(212,178,97,.5);
+}
 [data-tema="escuro"] .barra-dados { background: rgba(27,24,19,.96); border-color: var(--ui-borda); }
 
 /* Superfícies */
@@ -3170,7 +3193,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
   <header>
     <div class="marca">
       <!-- Ao clicar no monograma, uma visualização ampliada será exibida -->
-      <img id="monogramaHeader" alt="Monograma Paula & Fábio Jr" onclick="abrirMonograma()">
+      <img id="monogramaHeader" src="icones/monograma-pf.png" alt="Monograma Paula & Fábio Jr" onclick="abrirMonograma()">
       <div>
         <h1>Paula <span class="ampersand">&amp;</span> Fábio Jr</h1>
         <div class="contador" id="contadorDias">Data do casamento não definida</div>
@@ -5555,7 +5578,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const modal = document.getElementById('modalMonograma');
       const imgGrande = document.getElementById('monogramaAmpliado');
       if (imgHeader && imgGrande && modal) {
-        imgGrande.src = imgHeader.src;
+        // Ampliado: o monograma completo (PF + nomes), não o selo do cabeçalho.
+        imgGrande.src = (typeof MONOGRAMA_BASE64 !== 'undefined') ? MONOGRAMA_BASE64 : imgHeader.src;
         const outroAberto = Array.from(document.querySelectorAll('.modal'))
           .some(m => m.id !== 'modalMonograma' && m.style.display && m.style.display !== 'none');
         if (outroAberto) modal.classList.add('modal-empilhado');
@@ -16347,9 +16371,8 @@ blocoRsvp +
     }
 
     function inicializar() {
-      // Carrega o monograma embutido no cabeçalho
-      const imgMonograma = document.getElementById('monogramaHeader');
-      if (imgMonograma) imgMonograma.src = MONOGRAMA_BASE64;
+      // O cabeçalho usa o selo leve (icones/monograma-pf.png, já no HTML);
+      // o monograma completo continua no PDF e na visualização ampliada.
       // A regra detalhada é preenchida pela camada integrada após os dados
       // configuráveis do casamento serem carregados.
       const elRegraCard = document.getElementById('textoRegraBuffetCard');
@@ -17819,6 +17842,7 @@ blocoRsvp +
       appbar.setAttribute('aria-label', 'Navegação mobile');
       appbar.innerHTML = `
         <button type="button" id="mobileBtnVoltar" aria-label="Voltar" title="Voltar">‹</button>
+        <img class="selo-mob" src="icones/monograma-pf.png" alt="Monograma Paula & Fábio Jr" onclick="abrirMonograma()">
         <div class="mobile-appbar-texto">
           <span class="mobile-appbar-contexto" id="mobileAppContexto">Gestão de casamento</span>
           <strong class="mobile-appbar-titulo" id="mobileAppTitulo">Início</strong>

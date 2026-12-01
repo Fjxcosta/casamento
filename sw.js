@@ -6,10 +6,10 @@
 //  - Ícones, imagem do login e manifesto: cache primeiro (mudam raramente).
 //  - Nada de outros domínios é guardado: Supabase, CDN e fontes passam direto,
 //    então dados do casamento nunca ficam no cache do aparelho.
-const VERSAO = 'casamento-pwa-v3';
+const VERSAO = 'casamento-pwa-v4';
 const ESTATICOS = ['./', './index.html', './manifest.webmanifest', './assets/login-igreja.jpg',
   './icones/icone-192.png', './icones/icone-512.png', './icones/icone-maskable-512.png',
-  './icones/apple-touch-icon.png', './icones/favicon-32.png'];
+  './icones/apple-touch-icon.png', './icones/favicon-32.png', './icones/monograma-pf.png'];
 
 self.addEventListener('install', evento => {
   evento.waitUntil(caches.open(VERSAO).then(cache => cache.addAll(ESTATICOS)).then(() => self.skipWaiting()));
