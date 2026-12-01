@@ -5,6 +5,10 @@
 //                          venceram ontem e envia para todos os aparelhos inscritos.
 //                          Exige o cabeçalho x-cron-segredo (guardado em push_config).
 // POST ?teste=1         -> envia uma notificação de teste (mesmo segredo).
+// POST ?acao=atividade  -> o app avisa os OUTROS aparelhos sobre alterações
+//                          (pagamento, contrato, convidados...). Exige o login do
+//                          casal (token do Supabase Auth + usuarios_autorizados);
+//                          o aparelho de origem ("origem") não recebe.
 //
 // As chaves VAPID são geradas na primeira chamada e guardadas em push_config,
 // tabela sem acesso pelo app (RLS sem políticas): só esta função (service role) lê.
@@ -17,7 +21,7 @@ const CONTATO = Deno.env.get('VAPID_CONTATO') ?? 'mailto:casamentopaulaefabiojr@
 const FUSO = 'America/Cuiaba';
 const db = createClient(SUPABASE_URL, SERVICE_ROLE, { auth: { persistSession: false } });
 
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type, x-cron-segredo', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'content-type, x-cron-segredo, authorization, apikey, x-client-info', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const json = (corpo: unknown, status = 200) => new Response(JSON.stringify(corpo), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
 
 type Config = { vapid_publica: string; vapid_privada: string; segredo: string };
@@ -73,12 +77,13 @@ export function avisosDoDia(dados: any, hoje: [number, number, number]) {
   return avisos.sort((a, b) => a.dias - b.dias);
 }
 
-async function enviarParaTodos(cfg: Config, mensagem: { titulo: string; corpo: string; tag: string }) {
+async function enviarParaTodos(cfg: Config, mensagem: { titulo: string; corpo: string; tag: string }, exceto = '') {
   webpush.setVapidDetails(CONTATO, cfg.vapid_publica, cfg.vapid_privada);
-  const { data: inscricoes, error } = await db.from('push_inscricoes').select('endpoint, p256dh, auth');
+  const { data: todas, error } = await db.from('push_inscricoes').select('endpoint, p256dh, auth');
   if (error) throw new Error(error.message);
+  const inscricoes = (todas ?? []).filter((s) => !exceto || s.endpoint !== exceto);
   let enviados = 0, removidos = 0, falhas = 0;
-  for (const s of inscricoes ?? []) {
+  for (const s of inscricoes) {
     try {
       await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(mensagem), { TTL: 60 * 60 * 12, urgency: 'normal' });
       enviados++;
@@ -88,7 +93,25 @@ async function enviarParaTodos(cfg: Config, mensagem: { titulo: string; corpo: s
       else { falhas++; console.error('Falha ao enviar para um aparelho:', status, (erro as Error).message); }
     }
   }
-  return { aparelhos: inscricoes?.length ?? 0, enviados, removidos, falhas };
+  return { aparelhos: inscricoes.length, enviados, removidos, falhas };
+}
+
+// Alterações feitas no app: só o casal logado pode pedir o envio.
+async function avisarAtividade(req: Request, cfg: Config) {
+  const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+  if (!token) return json({ erro: 'Não autorizado' }, 401);
+  const { data: u, error: erroUsuario } = await db.auth.getUser(token);
+  if (erroUsuario || !u?.user) return json({ erro: 'Não autorizado' }, 401);
+  const { data: autorizado, error: erroLista } = await db.from('usuarios_autorizados').select('user_id').eq('user_id', u.user.id).maybeSingle();
+  if (erroLista) throw new Error(erroLista.message);
+  if (!autorizado) return json({ erro: 'Sem permissão' }, 403);
+  // deno-lint-ignore no-explicit-any
+  const corpo: any = await req.json().catch(() => ({}));
+  const titulo = String(corpo?.titulo ?? '').trim().slice(0, 120);
+  const texto = String(corpo?.corpo ?? '').trim().slice(0, 700);
+  if (!titulo) return json({ erro: 'Mensagem vazia' }, 400);
+  const origem = String(corpo?.origem ?? '').slice(0, 1000);
+  return json(await enviarParaTodos(cfg, { titulo, corpo: texto, tag: 'atividade-' + Date.now() }, origem));
 }
 
 if (import.meta.main) Deno.serve(async (req) => {
@@ -98,6 +121,7 @@ if (import.meta.main) Deno.serve(async (req) => {
     const cfg = await obterConfig();
     if (req.method === 'GET' && url.searchParams.get('acao') === 'chave') return json({ publicKey: cfg.vapid_publica });
     if (req.method !== 'POST') return json({ erro: 'Método não permitido' }, 405);
+    if (url.searchParams.get('acao') === 'atividade') return await avisarAtividade(req, cfg);
     if (req.headers.get('x-cron-segredo') !== cfg.segredo) return json({ erro: 'Não autorizado' }, 401);
     if (url.searchParams.get('teste') === '1') {
       return json(await enviarParaTodos(cfg, { titulo: 'Teste de notificação', corpo: 'As notificações do casamento estão funcionando.', tag: 'teste' }));

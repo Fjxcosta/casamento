@@ -5771,6 +5771,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     }
     function iniciarAvisosParcelas() {
       atualizarEstadoNotificacoesAparelho();
+      setTimeout(() => enviarAtividadesPendentes(), 5000);   // alterações que ficaram para enviar
       if (notificacoesAtivasAqui()) {
         inscreverNotificacoesPush().then(atualizarEstadoNotificacoesAparelho);
       }
@@ -5881,6 +5882,202 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       }
     }
 
+    // ===== Avisar os OUTROS aparelhos sobre alterações =====
+    // A cada salvamento na nuvem, compara com o último estado conhecido e anota
+    // o que mudou (convidados, pagamentos, contratos, orçamento, compromissos).
+    // As anotações são juntadas e enviadas como UM resumo após ~2 min sem novas
+    // alterações (ou ao sair do app). Quem fez a alteração não recebe: já vê na tela.
+    const CHAVE_FILA_ATIVIDADES = 'gestaoCasamento_filaAtividades';
+    const ESPERA_ATIVIDADES_MS = 2 * 60 * 1000, ESPERA_MAXIMA_ATIVIDADES_MS = 10 * 60 * 1000;
+    let _baseAtividades = null, _timerAtividades = null;
+    function chavesUnicas(lista, chaveDe) {
+      const vistas = new Map(), saida = new Map();
+      (lista || []).forEach((item, i) => {
+        if (!item) return;
+        const base = String(chaveDe(item, i));
+        const n = (vistas.get(base) || 0) + 1; vistas.set(base, n);
+        saida.set(n > 1 ? base + '#' + n : base, item);
+      });
+      return saida;
+    }
+    function resumoParaAtividades(origem) {
+      const o = origem || {};
+      const cent = v => Math.round((Number(v) || 0) * 100) / 100;
+      const conv = new Map(), desp = new Map(), forn = new Map(), comp = new Map();
+      chavesUnicas(o.convidados, p => p.id || ('n:' + (p.nome || ''))).forEach((p, k) =>
+        conv.set(k, { nome: p.nome || 'Convidado', status: String(p.status || ''), lista: String(p.statusLista || '') }));
+      chavesUnicas(o.despesas, d => d.idFornecedor ? 'f:' + d.idFornecedor : 'd:' + (d.descricao || '') + '|' + (d.categoria || '')).forEach((d, k) =>
+        desp.set(k, {
+          nome: d.descricao || d.categoria || 'Despesa', status: String(d.status || ''), contrato: !!d.idFornecedor,
+          total: cent(calcularTotalDevidoDespesaRapida(d)), pago: cent(calcularTotalPagoDespesaRapida(d)),
+          parcelas: (Array.isArray(d.parcelas) ? d.parcelas : []).map((p, j) => ({
+            rotulo: (p && p.rotulo) || ((j + 1) + 'ª parcela'), pago: cent(valorPagoParcelaRapida(p)), pagador: (p && p.pagador) || ''
+          }))
+        }));
+      chavesUnicas(o.fornecedores, f => f.id || ('n:' + (f.nome || ''))).forEach((f, k) => forn.set(k, { nome: f.nome || 'Fornecedor' }));
+      chavesUnicas(o.compromissos, c => c.id || ('n:' + (c.titulo || ''))).forEach((c, k) =>
+        comp.set(k, { nome: c.titulo || 'Compromisso', status: String(c.status || ''), data: c.data || '' }));
+      const cer = o.cerimonia || {};
+      return { conv, desp, forn, comp, metas: JSON.stringify(o.metasCategorias || {}),
+        dataCasamento: [cer.data || o.dataCasamento || '', cer.hora || o.horaCasamento || ''].join(' ').trim() };
+    }
+    // Lista de alterações entre dois resumos: [{ tipo, texto, nome? }].
+    function atividadesEntre(antes, depois) {
+      const ev = [], moeda = v => formatarMoeda(v);
+      depois.conv.forEach((p, k) => {
+        const a = antes.conv.get(k);
+        if (!a) { ev.push({ tipo: 'convAdd', nome: p.nome }); return; }
+        if (a.status !== p.status && p.status) ev.push({ tipo: 'convStatus', nome: p.nome, grupo: p.status });
+        else if (a.lista !== p.lista && p.lista) ev.push({ tipo: 'convStatus', nome: p.nome, grupo: p.lista });
+      });
+      antes.conv.forEach((p, k) => { if (!depois.conv.has(k)) ev.push({ tipo: 'convDel', nome: p.nome }); });
+      depois.desp.forEach((d, k) => {
+        const a = antes.desp.get(k);
+        if (!a) {
+          ev.push({ tipo: 'item', texto: (d.contrato ? 'Contrato fechado: ' : 'Novo lançamento no orçamento: ') + d.nome + (d.total ? ' — ' + moeda(d.total) : '') });
+          if (d.pago > 0) ev.push({ tipo: 'item', texto: 'Pagamento de ' + moeda(d.pago) + ' — ' + d.nome });
+          return;
+        }
+        if (a.status !== d.status) {
+          if (/cancel/i.test(d.status)) ev.push({ tipo: 'item', texto: 'Contrato cancelado: ' + d.nome });
+          else if (/contrat/i.test(d.status) && !/contrat/i.test(a.status)) ev.push({ tipo: 'item', texto: 'Contrato fechado: ' + d.nome + (d.total ? ' — ' + moeda(d.total) : '') });
+        }
+        if (Math.abs(d.total - a.total) >= 0.01 && !/cancel/i.test(d.status))
+          ev.push({ tipo: 'orc', nome: d.nome, de: a.total, para: d.total });
+        let pagoNasParcelas = 0;
+        d.parcelas.forEach((p, j) => {
+          const ap = a.parcelas[j], dif = Math.round((p.pago - (ap ? ap.pago : 0)) * 100) / 100;
+          if (dif >= 0.01) {
+            pagoNasParcelas += dif;
+            ev.push({ tipo: 'item', texto: 'Pagamento de ' + moeda(dif) + ' — ' + d.nome + ' (' + p.rotulo + ')' + (p.pagador ? ', pago por ' + p.pagador : '') });
+          }
+        });
+        const difTotal = Math.round((d.pago - a.pago - pagoNasParcelas) * 100) / 100;
+        if (difTotal >= 0.01) ev.push({ tipo: 'item', texto: 'Pagamento de ' + moeda(difTotal) + ' — ' + d.nome });
+      });
+      antes.desp.forEach((d, k) => { if (!depois.desp.has(k)) ev.push({ tipo: 'item', texto: 'Removido do orçamento: ' + d.nome }); });
+      depois.forn.forEach((f, k) => { if (!antes.forn.has(k)) ev.push({ tipo: 'item', texto: 'Novo fornecedor: ' + f.nome }); });
+      antes.forn.forEach((f, k) => { if (!depois.forn.has(k)) ev.push({ tipo: 'item', texto: 'Fornecedor removido: ' + f.nome }); });
+      depois.comp.forEach((c, k) => {
+        const a = antes.comp.get(k);
+        if (!a) ev.push({ tipo: 'item', texto: 'Novo compromisso: ' + c.nome + (c.data ? ' (' + c.data + ')' : '') });
+        else if (a.status !== c.status && /conclu|realiz|feito/i.test(c.status)) ev.push({ tipo: 'item', texto: 'Compromisso concluído: ' + c.nome });
+        else if (a.data !== c.data && c.data) ev.push({ tipo: 'item', texto: 'Compromisso remarcado: ' + c.nome + ' para ' + c.data });
+      });
+      antes.comp.forEach((c, k) => { if (!depois.comp.has(k)) ev.push({ tipo: 'item', texto: 'Compromisso removido: ' + c.nome }); });
+      if (antes.metas !== depois.metas) ev.push({ tipo: 'item', texto: 'Metas do orçamento atualizadas' });
+      if (antes.dataCasamento !== depois.dataCasamento && depois.dataCasamento)
+        ev.push({ tipo: 'item', texto: 'Data/horário do casamento: ' + depois.dataCasamento });
+      return ev;
+    }
+    function nomeQuemAlterou() {
+      let u = '';
+      try { u = localStorage.getItem('gestaoCasamento_usuario') || ''; } catch (erro) { console.warn('Usuário indisponível:', erro); }
+      const n = u.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+      if (n === 'paula') return 'Paula';
+      if (n === 'fabio') return 'Fábio';
+      return u ? u.charAt(0).toUpperCase() + u.slice(1) : 'Alguém';
+    }
+    function lerFilaAtividades() {
+      try { const f = JSON.parse(localStorage.getItem(CHAVE_FILA_ATIVIDADES) || 'null'); return f && Array.isArray(f.eventos) ? f : { eventos: [], primeiroEm: 0 }; }
+      catch (erro) { console.warn('Fila de atividades ilegível:', erro); return { eventos: [], primeiroEm: 0 }; }
+    }
+    function gravarFilaAtividades(f) {
+      try { localStorage.setItem(CHAVE_FILA_ATIVIDADES, JSON.stringify({ eventos: f.eventos.slice(-200), primeiroEm: f.primeiroEm || 0 })); }
+      catch (erro) { console.warn('Não foi possível guardar a fila de atividades:', erro); }
+    }
+    // Chamado ao carregar da nuvem: o estado carregado vira a referência (não gera aviso).
+    function definirBaseAtividades(origem) {
+      try { _baseAtividades = resumoParaAtividades(origem); } catch (erro) { console.warn('Base de atividades indisponível:', erro); _baseAtividades = null; }
+    }
+    // Chamado após cada gravação bem-sucedida na nuvem.
+    function registrarAtividadesDoSalvamento(conteudo) {
+      try {
+        const depois = resumoParaAtividades(conteudo);
+        const antes = _baseAtividades;
+        _baseAtividades = depois;
+        if (!antes) return;
+        const novos = atividadesEntre(antes, depois);
+        if (!novos.length) return;
+        const fila = lerFilaAtividades();
+        if (!fila.eventos.length) fila.primeiroEm = Date.now();
+        fila.eventos.push(...novos);
+        gravarFilaAtividades(fila);
+        agendarEnvioAtividades();
+      } catch (erro) { console.warn('Não foi possível registrar as alterações para aviso:', erro); }
+    }
+    function agendarEnvioAtividades() {
+      if (_timerAtividades) clearTimeout(_timerAtividades);
+      const fila = lerFilaAtividades();
+      if (!fila.eventos.length) return;
+      const restanteMax = Math.max(0, (fila.primeiroEm || Date.now()) + ESPERA_MAXIMA_ATIVIDADES_MS - Date.now());
+      _timerAtividades = setTimeout(() => enviarAtividadesPendentes(), Math.min(ESPERA_ATIVIDADES_MS, restanteMax));
+    }
+    // Junta os eventos num título + texto curto para a notificação.
+    function montarResumoAtividades(eventos, quem) {
+      const listaNomes = (nomes) => nomes.slice(0, 3).join(', ') + (nomes.length > 3 ? ' e mais ' + (nomes.length - 3) : '');
+      const linhas = [];
+      const add = eventos.filter(e => e.tipo === 'convAdd').map(e => e.nome);
+      const del = eventos.filter(e => e.tipo === 'convDel').map(e => e.nome);
+      if (add.length) linhas.push('+' + add.length + (add.length === 1 ? ' convidado: ' : ' convidados: ') + listaNomes(add));
+      if (del.length) linhas.push('−' + del.length + (del.length === 1 ? ' convidado removido: ' : ' convidados removidos: ') + listaNomes(del));
+      const grupos = new Map();
+      eventos.filter(e => e.tipo === 'convStatus').forEach(e => { if (!grupos.has(e.grupo)) grupos.set(e.grupo, []); const g = grupos.get(e.grupo); if (!g.includes(e.nome)) g.push(e.nome); });
+      grupos.forEach((nomes, grupo) => linhas.push(grupo + ': ' + listaNomes(nomes)));
+      // Vários ajustes no mesmo item viram um só: do primeiro valor ao último.
+      const orc = new Map();
+      eventos.filter(e => e.tipo === 'orc').forEach(e => { const o = orc.get(e.nome); if (o) o.para = e.para; else orc.set(e.nome, { de: e.de, para: e.para }); });
+      orc.forEach((o, nome) => { if (Math.abs(o.para - o.de) >= 0.01) linhas.push('Orçamento de ' + nome + ': ' + formatarMoeda(o.de) + ' → ' + formatarMoeda(o.para)); });
+      eventos.filter(e => e.tipo === 'item').forEach(e => { if (!linhas.includes(e.texto)) linhas.push(e.texto); });
+      const titulo = quem + ' atualizou o casamento' + (linhas.length > 1 ? ' (' + linhas.length + ' alterações)' : '');
+      const visiveis = linhas.slice(0, 6);
+      let corpo = visiveis.join('\n') + (linhas.length > 6 ? '\n… e mais ' + (linhas.length - 6) + '. Abra o app para ver.' : '');
+      if (corpo.length > 650) corpo = corpo.slice(0, 640) + '…';
+      return { titulo, corpo };
+    }
+    let _envioAtividadesEmAndamento = false;
+    async function enviarAtividadesPendentes() {
+      if (_timerAtividades) { clearTimeout(_timerAtividades); _timerAtividades = null; }
+      if (_envioAtividadesEmAndamento || !supabaseClient) return;
+      const fila = lerFilaAtividades();
+      if (!fila.eventos.length) return;
+      _envioAtividadesEmAndamento = true;
+      try {
+        const { data } = await supabaseClient.auth.getSession();
+        const token = data && data.session && data.session.access_token;
+        if (!token) return;   // sem login na nuvem: tenta de novo na próxima entrada
+        let origem = '';
+        try {
+          if (pushSuportado()) {
+            const reg = await navigator.serviceWorker.getRegistration();
+            const inscricao = reg && await reg.pushManager.getSubscription();
+            origem = inscricao ? inscricao.endpoint : '';
+          }
+        } catch (erro) { console.warn('Inscrição deste aparelho indisponível:', erro); }
+        const quantos = fila.eventos.length;
+        const msg = montarResumoAtividades(fila.eventos, nomeQuemAlterou());
+        const resposta = await fetch(urlFuncaoAvisos() + '?acao=atividade', {
+          method: 'POST', keepalive: true,
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: SUPABASE_KEY },
+          body: JSON.stringify({ titulo: msg.titulo, corpo: msg.corpo, origem })
+        });
+        if (!resposta.ok) throw new Error('HTTP ' + resposta.status);
+        // Remove só o que foi enviado (novas alterações podem ter chegado no meio).
+        const atual = lerFilaAtividades();
+        atual.eventos = atual.eventos.slice(quantos);
+        atual.primeiroEm = atual.eventos.length ? Date.now() : 0;
+        gravarFilaAtividades(atual);
+        if (atual.eventos.length) agendarEnvioAtividades();
+      } catch (erro) {
+        // Função ainda não atualizada no Supabase, sem internet etc.: a fila fica
+        // guardada (até 200 itens) e é reenviada na próxima oportunidade.
+        console.warn('Aviso de alterações não enviado agora:', erro);
+      } finally {
+        _envioAtividadesEmAndamento = false;
+      }
+    }
+    // Ao sair/minimizar o app, envia o que estiver pendente.
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') enviarAtividadesPendentes(); });
     async function ativarNotificacoesAparelho() {
       if (!notificacoesSuportadas()) { atualizarEstadoNotificacoesAparelho(); return; }
       try {
@@ -6356,6 +6553,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         // A migração só inicia após o backup do conteúdo original.
         if (typeof migrarEstrutura === 'function') await migrarEstrutura();
         garantirIdentidadesLembretes();
+        definirBaseAtividades(dados);
 
         ultimaSync = new Date();
         setIndicadorSync('ok', 'Sincronizado');
@@ -6982,6 +7180,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           return false;
         }
         _revisaoNuvem = proximaRevisao;
+        registrarAtividadesDoSalvamento(conteudo);
         dados._revisao = proximaRevisao;
         ultimaSync = new Date();
         if (versaoAlvo === _versaoSalvamentoSolicitada) {

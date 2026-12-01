@@ -10,6 +10,21 @@ notificação para os aparelhos cadastrados quando uma parcela:
 Funciona com o app fechado e mesmo deslogado. Parcelas pagas, canceladas ou de
 despesas canceladas não geram aviso; em pagamento parcial, avisa só o saldo.
 
+## Avisos de alterações (entre os aparelhos)
+
+Quando alguém registra um pagamento, fecha um contrato, mexe na lista de
+convidados, no orçamento ou nos compromissos, **os outros aparelhos** recebem um
+resumo (quem fez a alteração não recebe). As alterações feitas em ~2 minutos são
+juntadas numa notificação só, enviada também ao fechar/minimizar o app.
+Exemplo: *"Fábio atualizou o casamento (3 alterações) — +4 convidados: Ana, Bruno…
+· Pagamento de R$ 540,00 — Buffet (5ª parcela), pago por Fábio · Contrato fechado:
+Fotógrafo Luz — R$ 6.000,00"*.
+
+Usa a mesma função `avisos-parcelas` (pedido `?acao=atividade`), que só aceita o
+login do casal (usuário em `usuarios_autorizados`). **Ao atualizar o app, publique
+de novo a função** (Passo 2: cole o `index.ts` novo e clique em Deploy). Até lá as
+alterações ficam guardadas no aparelho e são enviadas depois.
+
 > Os avisos **ao abrir o app** (camada 1) já funcionam sem nada disto.
 > Este guia ativa a camada 2. Nenhuma senha ou chave precisa ser copiada: as
 > chaves de envio são geradas pela própria função e ficam guardadas no banco.
