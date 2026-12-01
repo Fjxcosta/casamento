@@ -11706,6 +11706,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
               .reduce((s, p) => s + (Number(p.valor) || 0), 0);
           }
         });
+        // Buffet: distribui nas parcelas em aberto a diferença do novo total.
+        if (fornecedorSalvo.categoria === 'Buffet') recalcularBuffetsSalvos();
       }
       window.parcelamentoFornecedorAtual = null;
       salvarDados();
@@ -11943,15 +11945,103 @@ function recalcularBuffetsSalvos() {
   let alterou = false;
   dados.fornecedores.forEach(f => {
     if (f && f.categoria === 'Buffet' && typeof f.valorPorPessoa !== 'undefined') {
-      const novoTotal = (Number(f.valorPorPessoa) || 0) * pagantes;
+      const novoTotal = Math.round((Number(f.valorPorPessoa) || 0) * pagantes * 100) / 100;
       if (novoTotal !== Number(f.valorContratado)) {
         f.valorContratado = novoTotal;
         // O status financeiro não pertence ao fornecedor; fica em Orçamento e Despesas.
         alterou = true;
       }
+      // Buffet contratado: o lançamento em Orçamento e Despesas (que alimenta
+      // painel, parcelas e avisos) acompanha os convidados. Antes ele ficava
+      // congelado no valor do dia da contratação.
+      if (sincronizarDespesaBuffetContratado(f, novoTotal, pagantes)) alterou = true;
     }
   });
   return alterou;
+}
+
+// Ajusta o lançamento vinculado ao buffet para o novo total (pagantes × valor por pessoa).
+// Regras: parcelas pagas não mudam; a diferença entra na última parcela em aberto;
+// se todas estiverem pagas e o valor subir, cria "Complemento por convidados";
+// se o valor cair mais do que o aberto comporta, o excedente fica como crédito.
+function sincronizarDespesaBuffetContratado(f, novoTotal, pagantes) {
+  if (!f || !f.id || !Array.isArray(dados.despesas)) return false;
+  const cent = v => Math.round((Number(v) || 0) * 100) / 100;
+  let alterou = false;
+  dados.despesas.forEach(d => {
+    if (!d || d.idFornecedor !== f.id || /cancel/i.test(String(d.status || ''))) return;
+    const parcelas = (Array.isArray(d.parcelas) ? d.parcelas : []).filter(p => p && !p.cancelada);
+    const somaParcelas = cent(parcelas.reduce((t, p) => t + (Number(p.valor) || 0), 0));
+    const base = parcelas.length ? somaParcelas : cent(d.valorContratado);
+    const diferenca = cent(novoTotal - base);
+    const totalMudou = cent(d.valorContratado) !== novoTotal;
+    if (!diferenca && !totalMudou) return;
+    if (diferenca) guardarCopiaAntesAjusteBuffet();
+    d.valorContratado = novoTotal;
+    d.valorPrevisto = novoTotal;
+    alterou = true;
+    if (!diferenca || !parcelas.length) {
+      if (diferenca) avisarAjusteBuffet(f, pagantes, diferenca, '');
+      return;
+    }
+    const pagoDe = p => (typeof valorPagoParcelaRapida === 'function') ? valorPagoParcelaRapida(p) : 0;
+    const abertas = parcelas.filter(p => cent(p.valor) - pagoDe(p) > 0.004 && !(p.pagamento && dataValida(p.pagamento)));
+    // "3ª parcela" ou parcela "Complemento por convidados" (para a frase do aviso).
+    const nomeParcela = p => {
+      const r = String(p.rotulo || '');
+      return /^\d/.test(r) ? r : (r ? `parcela "${r}"` : (d.parcelas.indexOf(p) + 1) + 'ª parcela');
+    };
+    if (diferenca > 0) {
+      const alvo = abertas[abertas.length - 1];
+      if (alvo) {
+        alvo.valor = cent(Number(alvo.valor) + diferenca);
+        avisarAjusteBuffet(f, pagantes, diferenca, 'somados à ' + nomeParcela(alvo));
+      } else {
+        const ultima = parcelas[parcelas.length - 1] || {};
+        d.parcelas.push({
+          rotulo: 'Complemento por convidados', valor: diferenca, valorPago: 0,
+          vencimento: (typeof dataEventoIntegrada === 'function' && dataEventoIntegrada()) || ultima.vencimento || '',
+          pagamento: '', modalidade: ultima.modalidade || d.modalidadePagamento || '', pagador: ultima.pagador || d.pagador || '',
+          complementoBuffet: true
+        });
+        avisarAjusteBuffet(f, pagantes, diferenca, 'em uma nova parcela "Complemento por convidados"');
+      }
+      return;
+    }
+    // Valor caiu: desconta das parcelas em aberto, da última para a primeira.
+    let restante = -diferenca;
+    const tocadas = [];
+    for (let i = abertas.length - 1; i >= 0 && restante > 0.004; i--) {
+      const p = abertas[i];
+      const livre = cent(Number(p.valor) - pagoDe(p));
+      const tira = Math.min(livre, restante);
+      if (tira <= 0) continue;
+      p.valor = cent(Number(p.valor) - tira);
+      restante = cent(restante - tira);
+      tocadas.push(nomeParcela(p));
+    }
+    // Complemento criado pelo sistema que zerou e não tem pagamento: sai da lista.
+    d.parcelas = d.parcelas.filter(p => !(p && p.complementoBuffet && !(Number(p.valor) > 0) && !pagoDe(p)));
+    let onde = tocadas.length ? 'descontados da ' + tocadas.join(' e da ') : '';
+    if (restante > 0.004) onde += (onde ? '; ' : '') + formatarMoeda(restante) + ' já pagos a mais (crédito com o buffet)';
+    avisarAjusteBuffet(f, pagantes, diferenca, onde);
+  });
+  return alterou;
+}
+function avisarAjusteBuffet(f, pagantes, diferenca, onde) {
+  if (typeof notificar !== 'function') return;
+  const sinal = diferenca > 0 ? '+' : '−';
+  notificar(`Buffet "${f.nome || 'Buffet'}" atualizado para ${String(pagantes).replace('.', ',')} pagantes: ` +
+    `${sinal}${formatarMoeda(Math.abs(diferenca))}` + (onde ? ` ${onde}.` : '.'), 'info');
+}
+// Cópia de segurança (no máximo 1 por dia) antes de mexer nas parcelas do buffet.
+function guardarCopiaAntesAjusteBuffet() {
+  try {
+    const chave = 'gestaoCasamento_backupAjusteBuffet', hoje = dataHojeIsoLocal();
+    if (localStorage.getItem(chave) === hoje) return;
+    localStorage.setItem(chave, hoje);
+    if (typeof fazerBackupAutomatico === 'function') fazerBackupAutomatico(true, 'antes do ajuste do buffet');
+  } catch (erro) { console.warn('Cópia antes do ajuste do buffet indisponível:', erro); }
 }
 
 // Bug-fix: o valor pago de um fornecedor é a soma das parcelas marcadas como
