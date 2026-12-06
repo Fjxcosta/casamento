@@ -1529,6 +1529,17 @@
       input, select, textarea { min-height: 40px; font-size: 16px; } /* 16px evita zoom no iOS */
       .linha-campo { flex-direction: column; }
     }
+    /* Pergunta com dois botões (integração cadastro <-> orçamento) */
+    .escolha-fundo { position: fixed; inset: 0; z-index: 100000; background: rgba(20,16,10,.45); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .escolha-caixa { background: var(--ui-elevado, #fff); color: var(--ui-texto, #1F2126); border-radius: 14px; padding: 22px 24px; width: min(440px, 100%); box-shadow: 0 20px 50px rgba(0,0,0,.3); }
+    .escolha-caixa h4 { margin: 0 0 8px; font-size: 1.05rem; }
+    .escolha-texto p { margin: 0 0 10px; font-size: .92rem; line-height: 1.45; }
+    .escolha-botoes { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 14px; }
+    .escolha-botoes button { border-radius: 8px; padding: 9px 14px; font-weight: 600; font-size: .9rem; border: 1px solid var(--ui-borda, #D6CFC2); background: transparent; color: inherit; cursor: pointer; }
+    .escolha-botoes .escolha-sim { background: var(--ui-marca, #7A5A1E); border-color: var(--ui-marca, #7A5A1E); color: #fff; }
+    :root[data-tema="escuro"] .escolha-fundo { background: rgba(0,0,0,.65); }
+    :root[data-tema="escuro"] .escolha-botoes .escolha-sim { color: #1F1A12; }
+    .dica-buffet { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(212,178,97,.12); border: 1px solid rgba(212,178,97,.45); font-size: .82rem; line-height: 1.4; }
   </style>
   <!-- Bibliotecas externas com versão fixa (evita que uma atualização do CDN
        quebre o sistema sem aviso). Gráficos e Supabase usam "defer" para não
@@ -7611,6 +7622,10 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       // ainda está em aberto/contratado mas não pago. Os já fechados saem da soma.
       let fornOrcadoAberto = 0, fornCount = 0, fornFechados = 0;
       (dados.fornecedores || []).forEach(f => {
+        // Só conta quem está contratado (no cadastro ou com contrato ativo no
+        // orçamento). Pesquisados, em negociação e cancelados não são dívida.
+        const comContratoAtivo = f && f.id && (dados.despesas || []).some(d => d && d.idFornecedor === f.id && !/cancel/i.test(String(d.status || '')));
+        if (!f || (f.status !== 'Contratado' && !comContratoAtivo)) return;
         const fechado = (typeof fornecedorFechadoNoOrcamento === 'function') && fornecedorFechadoNoOrcamento(f);
         if (fechado) { fornFechados++; return; }
         fornOrcadoAberto += Number(f.valorContratado) || 0;
@@ -9945,6 +9960,9 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const idFornecedor = (document.getElementById('fornecedorDaDespesa') || {}).value || '';
       const forma = (document.querySelector('input[name="formaPagamentoDespesa"]:checked') || {}).value || '';
       if (!descricao) { notificar('Informe uma descrição para a despesa'); return; }
+      // Buffet por pessoa vinculado: as parcelas são ajustadas sozinhas ao total
+      // digitado (ver mais abaixo), então não faz sentido perguntar da diferença.
+      const fornBuffetDespesa = idFornecedor ? fornecedorBuffetPorPessoa(idFornecedor) : null;
 
       let parcelas = [];
       let modalidadePagamento = '';
@@ -9985,7 +10003,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
           if (p.pagamento && !dataValida(p.pagamento)) { notificar(`Data de pagamento inválida em "${p.rotulo}".`); return; }
         }
         const somaParc = parcelas.reduce((s, p) => s + (Number(p.valor) || 0), 0);
-        if (valorContratado > 0 && Math.abs(somaParc - valorContratado) >= 0.01) {
+        if (valorContratado > 0 && Math.abs(somaParc - valorContratado) >= 0.01 && !fornBuffetDespesa) {
           if (!confirm(`As parcelas somam ${formatarMoeda(somaParc)}, diferente do valor contratado ${formatarMoeda(valorContratado)}.\n\nSalvar assim mesmo?`)) return;
         }
         valorPagoFinal = Math.round(parcelas.reduce((s, p) => s + valorPagoParcelaRapida(p), 0) * 100) / 100;
@@ -10079,7 +10097,9 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         if (fornecedorVinculado) {
           fornecedorVinculado.valorContratado = valorContratado;
           fornecedorVinculado.categoria = categoria || fornecedorVinculado.categoria;
-          fornecedorVinculado.status = 'Contratado';
+          // Contrato cancelado no orçamento: o cadastro acompanha (antes voltava
+          // sempre para "Contratado", desfazendo o cancelamento).
+          fornecedorVinculado.status = /cancel/i.test(String(registro.status || '')) ? 'Cancelado' : 'Contratado';
           // Mantém sincronizados os campos contratuais idênticos nos dois módulos.
           fornecedorVinculado.contrato = contrato.numero || fornecedorVinculado.contrato || '';
           fornecedorVinculado.linkContrato = contrato.link || fornecedorVinculado.linkContrato || '';
@@ -10119,6 +10139,12 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         dados.despesas[despesaEmEdicao] = { ...anterior, ...registro };
       } else {
         dados.despesas.push(registro);
+      }
+
+      // Buffet: o total digitado no orçamento passa a valer (ex.: desconto).
+      // Vira um novo valor por pessoa, para continuar acompanhando os convidados.
+      if (fornBuffetDespesa && fornecedorVinculado && !/cancel/i.test(String(registro.status || ''))) {
+        aplicarTotalBuffetDigitado(fornecedorVinculado, valorContratado, dados.despesas[indiceDestino]);
       }
 
       if (cotacaoOrigemDespesa) {
@@ -10300,9 +10326,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         btnExcluir.style.marginLeft = '0.5rem';
         btnExcluir.onclick = () => {
           if (confirm('Deseja excluir esta despesa?')) {
+            const excluida = dados.despesas[index];
             dados.despesas.splice(index, 1);
             salvarDados();
             listarDespesas();
+            perguntarSituacaoFornecedorAposExcluir(excluida);
           }
         };
         div.appendChild(btnEditar);
@@ -11824,10 +11852,16 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const prioridade = document.getElementById('prioridadeFornecedor').value;
       const contrato = document.getElementById('contratoFornecedor').value.trim();
       const observacoes = document.getElementById('observacoesFornecedor').value.trim();
+      const fornecedorAnterior = fornecedorEmEdicao !== null ? (dados.fornecedores[fornecedorEmEdicao] || {}) : {};
+      const statusAnterior = fornecedorAnterior.status || '';
       let valorPorPessoa = null;
       if (categoria === 'Buffet') {
         valorPorPessoa = valorContratado;
-        valorContratado = valorPorPessoa * calcularConvidadosPagantes();
+        // O campo mostra o valor por pessoa com 2 casas. Se não foi mexido, mantém
+        // o valor exato guardado (ex.: desconto que gerou R$ 9,4444… por pessoa).
+        const ppAnterior = Number(fornecedorAnterior.valorPorPessoa);
+        if (fornecedorAnterior.categoria === 'Buffet' && ppAnterior > 0 && Math.abs(ppAnterior - valorPorPessoa) < 0.005) valorPorPessoa = ppAnterior;
+        valorContratado = Math.round(valorPorPessoa * calcularConvidadosPagantes() * 100) / 100;
       }
       if (valorBloqueadoPago) {
         valorContratado = Number(valorBloqueadoPago.valorContratado) || 0;
@@ -11920,6 +11954,10 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       }
       notificar(editandoFornecedor ? 'Fornecedor atualizado com sucesso' : 'Fornecedor adicionado com sucesso');
       atualizarSnapshotModal('modalMeuCasamento');
+      if (fornecedorSalvo && fornecedorSalvo.id && fornecedorSalvo.status !== statusAnterior) {
+        const idSalvo = fornecedorSalvo.id;
+        setTimeout(() => perguntarAposMudarStatusFornecedor(idSalvo), 0);
+      }
     }
     // Filtro ativo da lista de fornecedores
     let filtroFornecedores = { categoria: '', status: '', busca: '' };
@@ -12219,10 +12257,11 @@ function sincronizarDespesaBuffetContratado(f, novoTotal, pagantes) {
       restante = cent(restante - tira);
       tocadas.push(nomeParcela(p));
     }
-    // Complemento criado pelo sistema que zerou e não tem pagamento: sai da lista.
-    d.parcelas = d.parcelas.filter(p => !(p && p.complementoBuffet && !(Number(p.valor) > 0) && !pagoDe(p)));
-    let onde = tocadas.length ? 'descontados da ' + tocadas.join(' e da ') : '';
-    if (restante > 0.004) onde += (onde ? '; ' : '') + formatarMoeda(restante) + ' já pagos a mais (crédito com o buffet)';
+    // Parcela que zerou e não tem pagamento: sai da lista (antes ficava "R$ 0,00 em aberto").
+    const semZeradas = d.parcelas.filter(p => !(p && !p.cancelada && !(Number(p.valor) > 0.004) && !pagoDe(p) && !(p.pagamento && dataValida(p.pagamento))));
+    if (semZeradas.length) d.parcelas = semZeradas;
+    let onde = tocadas.length === 1 ? 'descontados da ' + tocadas[0] : (tocadas.length ? `descontados de ${tocadas.length} parcelas em aberto` : '');
+    if (restante > 0.004) onde += (onde ? '; ' : '') + formatarMoeda(restante) + ' de crédito com o buffet';
     avisarAjusteBuffet(f, pagantes, diferenca, onde);
   });
   return alterou;
@@ -12230,9 +12269,136 @@ function sincronizarDespesaBuffetContratado(f, novoTotal, pagantes) {
 function avisarAjusteBuffet(f, pagantes, diferenca, onde) {
   if (typeof notificar !== 'function') return;
   const sinal = diferenca > 0 ? '+' : '−';
-  notificar(`Buffet "${f.nome || 'Buffet'}" atualizado para ${String(pagantes).replace('.', ',')} pagantes: ` +
-    `${sinal}${formatarMoeda(Math.abs(diferenca))}` + (onde ? ` ${onde}.` : '.'), 'info');
+  notificar(`Buffet: ${String(pagantes).replace('.', ',')} pagantes, ${sinal}${formatarMoeda(Math.abs(diferenca))}` + (onde ? ` (${onde}).` : '.'), 'info');
 }
+
+// ===== Integração cadastro de fornecedores <-> orçamento =====
+// Caixa de pergunta com dois botões nomeados (o confirm() do navegador só tem OK/Cancelar).
+function perguntarEscolha({ titulo, html, sim, nao }) {
+  return new Promise(resolve => {
+    const fundo = document.createElement('div');
+    fundo.className = 'escolha-fundo';
+    fundo.innerHTML = `<div class="escolha-caixa" role="dialog" aria-modal="true" aria-labelledby="escolhaTitulo">
+      <h4 id="escolhaTitulo">${textoHtmlSeguro(titulo)}</h4><div class="escolha-texto">${html}</div>
+      <div class="escolha-botoes"><button type="button" class="escolha-nao">${textoHtmlSeguro(nao)}</button><button type="button" class="escolha-sim">${textoHtmlSeguro(sim)}</button></div></div>`;
+    const fechar = r => { document.removeEventListener('keydown', tecla, true); fundo.remove(); resolve(r); };
+    const tecla = e => { if (e.key === 'Escape') { e.stopPropagation(); fechar(false); } };
+    fundo.addEventListener('click', e => { if (e.target === fundo) fechar(false); });
+    fundo.querySelector('.escolha-nao').onclick = () => fechar(false);
+    fundo.querySelector('.escolha-sim').onclick = () => fechar(true);
+    document.addEventListener('keydown', tecla, true);
+    document.body.appendChild(fundo);
+    fundo.querySelector('.escolha-sim').focus();
+  });
+}
+function despesasAtivasDoFornecedorId(id) {
+  return (dados.despesas || []).filter(d => d && id && d.idFornecedor === id && !/cancel/i.test(String(d.status || '')));
+}
+function atualizarListasFinanceiras() {
+  if (typeof listarDespesas === 'function') listarDespesas();
+  if (typeof listarFornecedores === 'function') listarFornecedores();
+  if (typeof atualizarSnapshotModal === 'function') atualizarSnapshotModal('modalMeuCasamento');
+}
+// Lacunas 1 e 2: o status mudou no cadastro e o orçamento precisa acompanhar.
+async function perguntarAposMudarStatusFornecedor(id) {
+  const f = (dados.fornecedores || []).find(x => x && x.id === id);
+  if (!f) return;
+  const nome = textoHtmlSeguro(f.nome || 'Fornecedor');
+  if (f.status === 'Contratado') {
+    if ((dados.despesas || []).some(d => d && d.idFornecedor === id)) return;
+    const lancar = await perguntarEscolha({
+      titulo: `${f.nome || 'Fornecedor'} está como “Contratado”`,
+      html: `<p>Ele ainda não está no orçamento, então não entra nos totais nem nos avisos de vencimento.</p><p><b>Lançar no orçamento agora?</b> O lançamento abre já preenchido.</p>`,
+      sim: 'Lançar agora', nao: 'Depois'
+    });
+    if (!lancar) return;
+    const idx = dados.fornecedores.findIndex(x => x && x.id === id);
+    if (idx >= 0) abrirFornecedorComoContratado(idx);
+    return;
+  }
+  if (f.status === 'Cancelado') {
+    const ativas = despesasAtivasDoFornecedorId(id);
+    if (!ativas.length) return;
+    const aPagar = ativas.reduce((t, d) => t + Math.max(0, calcularTotalDevidoDespesaRapida(d) - calcularTotalPagoDespesaRapida(d)), 0);
+    const cancelar = await perguntarEscolha({
+      titulo: `${f.nome || 'Fornecedor'} foi cancelado`,
+      html: `<p>Existe um contrato dele no orçamento` + (aPagar > 0.009 ? ` com <b>${formatarMoeda(aPagar)}</b> a pagar` : '') + `.</p><p><b>Cancelar também o contrato no orçamento?</b> O que já foi pago continua registrado; o que falta deixa de ser cobrado.</p>`,
+      sim: 'Cancelar contrato', nao: 'Manter'
+    });
+    if (!cancelar) return;
+    ativas.forEach(d => { d.status = 'Cancelado'; });
+    salvarDados();
+    atualizarListasFinanceiras();
+    notificar(`Contrato de ${f.nome || 'fornecedor'} cancelado também no orçamento.`);
+  }
+}
+// Lacuna 4: excluiu o lançamento; o fornecedor não deve continuar "Contratado" sem perguntar.
+async function perguntarSituacaoFornecedorAposExcluir(despesa) {
+  if (!despesa || !despesa.idFornecedor) return;
+  const f = (dados.fornecedores || []).find(x => x && x.id === despesa.idFornecedor);
+  if (!f || f.status !== 'Contratado') return;
+  if ((dados.despesas || []).some(d => d && d.idFornecedor === f.id)) return;
+  const voltar = await perguntarEscolha({
+    titulo: `Excluir “${f.nome || 'fornecedor'}” do orçamento`,
+    html: `<p>O lançamento foi excluído. O fornecedor continua no cadastro.</p><p><b>Como ele deve ficar?</b></p>`,
+    sim: 'Voltar para “Em negociação”', nao: 'Manter “Contratado”'
+  });
+  if (!voltar) return;
+  f.status = 'Em negociação';
+  salvarDados();
+  atualizarListasFinanceiras();
+  notificar(`${f.nome || 'Fornecedor'} voltou para “Em negociação”.`);
+}
+// Lacuna 5: buffet calculado por pessoa.
+function fornecedorBuffetPorPessoa(id) {
+  return (dados.fornecedores || []).find(f => f && f.id === id && f.categoria === 'Buffet' && Number(f.valorPorPessoa) > 0) || null;
+}
+function aplicarTotalBuffetDigitado(f, total, despesa) {
+  const pagantes = calcularConvidadosPagantes();
+  const cent = v => Math.round((Number(v) || 0) * 100) / 100;
+  total = cent(total);
+  if (!(pagantes > 0) || !(total > 0)) return;
+  if (Math.abs(cent(f.valorPorPessoa * pagantes) - total) >= 0.01) f.valorPorPessoa = total / pagantes;
+  f.valorContratado = total;
+  sincronizarDespesaBuffetContratado(f, total, pagantes);
+  if (despesa && !/cancel/i.test(String(despesa.status || ''))) {
+    const devido = calcularTotalDevidoDespesaRapida(despesa), pago = calcularTotalPagoDespesaRapida(despesa);
+    despesa.valorPago = pago;
+    despesa.status = devido > 0 && devido - pago <= 0.009 ? 'Pago' : pago > 0 ? 'Pago parcial' : (/^Pago/.test(String(despesa.status || '')) ? 'Pendente' : despesa.status);
+    if (typeof proximoVencimentoFinanceiroV6 === 'function') despesa.dataVencimento = proximoVencimentoFinanceiroV6(despesa);
+  }
+}
+// Dica abaixo do "Valor contratado" do orçamento quando o fornecedor é buffet por pessoa.
+function atualizarDicaBuffetDespesa() {
+  const campo = document.getElementById('valorContratadoDespesa');
+  if (!campo) return;
+  const grupo = campo.closest('.form-group') || campo.parentElement;
+  let dica = document.getElementById('dicaBuffetDespesa');
+  const f = fornecedorBuffetPorPessoa((document.getElementById('fornecedorDaDespesa') || {}).value || '');
+  if (!f) { if (dica) dica.remove(); return; }
+  if (!dica) { dica = document.createElement('div'); dica.id = 'dicaBuffetDespesa'; dica.className = 'dica-buffet'; grupo.appendChild(dica); }
+  const pagantes = calcularConvidadosPagantes();
+  const pp = Number(f.valorPorPessoa) || 0;
+  const calculado = Math.round(pp * pagantes * 100) / 100;
+  const digitado = moedaParaNumero(campo.value) || 0;
+  const pag = String(pagantes).replace('.', ',');
+  let html = `<b>Buffet:</b> ${pag} pagantes × ${formatarMoeda(pp)} = ${formatarMoeda(calculado)}. O total acompanha a lista de convidados.`;
+  if (pagantes > 0 && digitado > 0 && Math.abs(digitado - calculado) >= 0.01) {
+    const dif = Math.round((digitado - calculado) * 100) / 100;
+    html += `<br>Você digitou <b>${formatarMoeda(digitado)}</b>: o valor por pessoa passa a ser <b>${formatarMoeda(digitado / pagantes)}</b> e a diferença (${dif > 0 ? '+' : '−'}${formatarMoeda(Math.abs(dif))}) ` +
+      (dif > 0 ? 'entra na última parcela em aberto.' : 'sai das parcelas em aberto, da última para a primeira.');
+  }
+  dica.innerHTML = html;
+}
+document.addEventListener('input', e => { if (e.target && e.target.id === 'valorContratadoDespesa') atualizarDicaBuffetDespesa(); });
+document.addEventListener('change', e => { if (e.target && (e.target.id === 'fornecedorDaDespesa' || e.target.id === 'valorContratadoDespesa')) atualizarDicaBuffetDespesa(); });
+document.addEventListener('focusout', e => { if (e.target && e.target.id === 'valorContratadoDespesa') atualizarDicaBuffetDespesa(); });
+// Atualiza a dica sempre que o formulário do orçamento é aberto/preenchido.
+['editarDespesa', 'abrirFormularioDespesa', 'abrirFornecedorComoContratado'].forEach(nome => {
+  const original = window[nome];
+  if (typeof original !== 'function') return;
+  window[nome] = function () { const r = original.apply(this, arguments); setTimeout(atualizarDicaBuffetDespesa, 0); return r; };
+});
 // Cópia de segurança (no máximo 1 por dia) antes de mexer nas parcelas do buffet.
 function guardarCopiaAntesAjusteBuffet() {
   try {
