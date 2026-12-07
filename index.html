@@ -3336,7 +3336,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       <h3>Backups automáticos</h3>
       <p style="font-size:0.9rem; color:#6b5a42;">
         Um instantâneo completo é guardado na nuvem no primeiro salvamento de cada dia de uso
-        (os <span id="qtdBackupsInfo">7</span> mais recentes são mantidos). Restaurar substitui os dados atuais —
+        (um por dia, valendo para todos os aparelhos; ficam os dos últimos <span id="qtdBackupsInfo">7</span> dias de uso),
+        além das cópias feitas antes de ações importantes, como limpeza e restauração. Restaurar substitui os dados atuais —
         mas o sistema guarda antes um instantâneo "pré-restauração", então dá para voltar atrás.
       </p>
       <div id="listaBackupsAuto"></div>
@@ -6224,7 +6225,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         fonte: 'supabase',
         tabela: 'dados_casamento',
         lembreteBackupDias: 7,
-        backupsAutomaticos: 7,            // instantâneos diários mantidos na nuvem
+        backupsAutomaticos: 7,            // dias de uso com backup diário mantidos na nuvem
+        backupsSeguranca: 10,             // cópias feitas antes de ações importantes (limpeza, restauração, conflito...)
         arquivos: {
           jsonPrefixo: 'gestao-casamento-',
           csvDespesasPrefixo: 'despesas-casamento-',
@@ -7234,9 +7236,42 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     // ===== Backups automáticos na nuvem =====
     // A cada dia de uso, no primeiro salvamento bem-sucedido, guarda um
     // instantâneo completo de `dados` numa linha separada (_tipo:'auto_backup').
-    // Mantém só os N mais recentes (CONFIG). Nunca toca na linha principal.
+    // Um por dia, valendo para todos os aparelhos (antes era um por abertura do
+    // app, e os 7 guardados podiam cobrir só algumas horas). Guarda os últimos
+    // N dias de uso e, à parte, as cópias feitas antes de ações importantes.
+    // Nunca toca na linha principal.
     const BACKUP_TIPO = 'auto_backup';
-    const BACKUP_GUARDA_CHAVE = 'gestaoCasamento_ultimoAutoBackup';
+    const BACKUP_GUARDA_CHAVE = 'gestaoCasamento_backupDiario';
+
+    // Lista leve dos backups (sem o conteúdo): id, quando, dia e etiqueta.
+    async function resumoBackupsNuvem() {
+      const { data, error } = await supabaseClient.from('dados_casamento')
+        .select('id, ts:Dados->>ts, dia:Dados->>dia, etiqueta:Dados->>etiqueta')
+        .eq('Dados->>_tipo', BACKUP_TIPO);
+      if (error) throw error;
+      return (data || []).map(r => {
+        const D = r.Dados || {};
+        return { id: r.id, ts: Number(r.ts ?? D.ts) || 0, dia: String(r.dia ?? D.dia ?? ''), etiqueta: String(r.etiqueta ?? D.etiqueta ?? '') };
+      });
+    }
+    // Diários: fica o primeiro de cada dia, dos N dias mais recentes.
+    // Com etiqueta (pré-limpeza, conflito, pré-restauração...): os M mais recentes.
+    async function rotacionarBackupsNuvem() {
+      const lista = await resumoBackupsNuvem();
+      const maxDias = CONFIG_SISTEMA.armazenamento.backupsAutomaticos;
+      const maxSeguranca = CONFIG_SISTEMA.armazenamento.backupsSeguranca || 10;
+      const apagar = [];
+      const primeiroDoDia = {};
+      lista.filter(b => !b.etiqueta).forEach(b => {
+        const chave = b.dia || ('?' + b.id);
+        if (!primeiroDoDia[chave] || b.ts < primeiroDoDia[chave].ts) primeiroDoDia[chave] = b;
+      });
+      const diarios = Object.values(primeiroDoDia).sort((a, b) => b.ts - a.ts);
+      const manter = new Set(diarios.slice(0, maxDias).map(b => b.id));
+      lista.filter(b => !b.etiqueta && !manter.has(b.id)).forEach(b => apagar.push(b.id));
+      lista.filter(b => b.etiqueta).sort((a, b) => b.ts - a.ts).slice(maxSeguranca).forEach(b => apagar.push(b.id));
+      for (const id of apagar) await supabaseClient.from('dados_casamento').delete().eq('id', id);
+    }
 
     async function fazerBackupAutomatico(forcar, etiqueta) {
       try {
@@ -7244,9 +7279,11 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         const hoje = dataHojeIsoLocal();
         if (!forcar) {
           let ult = null;
-          try { ult = sessionStorage.getItem(BACKUP_GUARDA_CHAVE); } catch (e) { /* segue */ }
-          if (ult === hoje) return false; // já houve backup hoje nesta aba
-          try { sessionStorage.setItem(BACKUP_GUARDA_CHAVE, hoje); } catch (e) { /* segue */ }
+          try { ult = localStorage.getItem(BACKUP_GUARDA_CHAVE); } catch (e) { /* segue */ }
+          if (ult === hoje) return false; // este aparelho já conferiu/fez o de hoje
+          try { localStorage.setItem(BACKUP_GUARDA_CHAVE, hoje); } catch (e) { /* segue */ }
+          // Outro aparelho já fez o backup de hoje?
+          if ((await resumoBackupsNuvem()).some(b => !b.etiqueta && b.dia === hoje)) return false;
         }
         const payload = {
           _tipo: BACKUP_TIPO,
@@ -7257,26 +7294,18 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         };
         const { error } = await supabaseClient.from('dados_casamento').insert({ "Dados": payload });
         if (error) throw error;
-        // Rotação: mantém só os N mais recentes
-        const { data } = await supabaseClient.from('dados_casamento').select('id, "Dados"');
-        const backups = (data || [])
-          .filter(r => r.Dados && r.Dados._tipo === BACKUP_TIPO)
-          .sort((a, b) => (b.Dados.ts || 0) - (a.Dados.ts || 0));
-        const limite = CONFIG_SISTEMA.armazenamento.backupsAutomaticos;
-        for (const r of backups.slice(limite)) {
-          await supabaseClient.from('dados_casamento').delete().eq('id', r.id);
-        }
+        await rotacionarBackupsNuvem();
         return true;
       } catch (e) {
         console.warn('Backup automático falhou (o sistema segue normal):', e);
-        try { sessionStorage.removeItem(BACKUP_GUARDA_CHAVE); } catch (_) { /* ok */ }
+        if (!forcar) { try { localStorage.removeItem(BACKUP_GUARDA_CHAVE); } catch (_) { /* ok */ } }
         return false;
       }
     }
 
     // Lista os backups existentes na nuvem (mais recente primeiro).
     async function listarBackupsNuvem() {
-      const { data, error } = await supabaseClient.from('dados_casamento').select('id, "Dados"');
+      const { data, error } = await supabaseClient.from('dados_casamento').select('id, "Dados"').eq('Dados->>_tipo', BACKUP_TIPO);
       if (error) throw error;
       return (data || [])
         .filter(r => r.Dados && r.Dados._tipo === BACKUP_TIPO)
@@ -12213,6 +12242,14 @@ function sincronizarDespesaBuffetContratado(f, novoTotal, pagantes) {
     const diferenca = cent(novoTotal - base);
     const totalMudou = cent(d.valorContratado) !== novoTotal;
     if (!diferenca && !totalMudou) return;
+    // Crédito já registrado: o total já está certo e não há parcela em aberto de
+    // onde descontar. Sem isto, cada abertura do app regravava os dados e repetia
+    // o aviso, gerando "Conflito: recarregue" nos outros aparelhos.
+    if (diferenca < 0 && !totalMudou && parcelas.length) {
+      const pago = p => (typeof valorPagoParcelaRapida === 'function') ? valorPagoParcelaRapida(p) : 0;
+      const livre = parcelas.reduce((t, p) => t + ((p.pagamento && dataValida(p.pagamento)) ? 0 : Math.max(0, cent(p.valor) - pago(p))), 0);
+      if (livre <= 0.004) return;
+    }
     if (diferenca) guardarCopiaAntesAjusteBuffet();
     d.valorContratado = novoTotal;
     d.valorPrevisto = novoTotal;
