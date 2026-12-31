@@ -2252,6 +2252,15 @@
   </style>
 
 
+  <style id="estilosSenha">
+    .link-login { width:100%; margin-top:.6rem; padding:.5rem; background:none !important; border:0 !important; box-shadow:none !important; color:#6b5626 !important; font-size:.88rem; text-decoration:underline; cursor:pointer; }
+    #telaSenha .login-cartao-casamento h3 { margin:0 0 .8rem; }
+    .texto-login { margin:0 0 1rem; color:#4d402b; font-size:.9rem; line-height:1.5; }
+    .msg-senha { margin-bottom:.75rem; color:var(--cor-erro); font-size:.88rem; line-height:1.45; }
+    .msg-senha:empty { display:none; }
+    .msg-senha.ok { color:#2f6b3a; }
+  </style>
+
   <style id="estilosRelatoriosPagamentos">
     #modalNoiva > .modal-content, #modalNoivo > .modal-content { max-width:1080px; }
     .pessoa-abas { display:flex; gap:8px; margin:0 0 20px; flex-wrap:wrap; }
@@ -2303,9 +2312,11 @@
     .pagamentos-cabecalho { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
     .pagamentos-cabecalho h3 { margin:0 0 6px; }
     .pagamentos-acoes { display:flex; gap:8px; flex-wrap:wrap; }
-    .pagamentos-resumo { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:18px 0; }
+    .pagamentos-resumo { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:18px 0 10px; }
     .pagamentos-resumo > div { border:1px solid var(--ui-borda,#ddd); padding:14px; border-radius:10px; }
-    .pagamentos-resumo > div:first-child { background:var(--ui-marca-sub,#f8f3e6); }
+    .pagamentos-resumo > .pagamentos-falta { background:var(--ui-marca-sub,#f8f3e6); border:2px solid var(--ui-marca,#9c7d36); }
+    .pagamentos-progresso { height:8px; border-radius:8px; background:var(--ui-borda,#ddd); overflow:hidden; }
+    .pagamentos-progresso > div { height:100%; background:var(--ui-marca,#9c7d36); }
     .pagamentos-resumo small, .pagamentos-resumo strong { display:block; }
     .pagamentos-resumo strong { margin-top:6px; font-size:1.25rem; font-variant-numeric:tabular-nums; }
     .pagamentos-nota { color:var(--ui-texto-2,#666); font-size:.88rem; line-height:1.5; margin:8px 0 14px; }
@@ -2332,7 +2343,7 @@
       .pessoa-dados-grid { grid-template-columns:1fr; gap:11px; }
       .pessoa-dados-grid .campo-largo { grid-column:auto; }
       .pessoa-dados-acoes button { width:100%; }
-      .pagamentos-resumo { grid-template-columns:1fr; gap:8px; }
+      .pagamentos-resumo { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
       .pagamentos-resumo > div { padding:11px 13px; }
       .pagamentos-resumo strong { font-size:1.1rem; }
       .pagamentos-acoes { width:100%; }
@@ -3177,6 +3188,8 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
   <div id="telaSenha" class="tela-login-casamento" style="position:fixed; inset:0; background:var(--cor-off-white); z-index:99998; display:flex; align-items:center; justify-content:center; flex-direction:column; padding:1rem;">
     <div class="login-foto-igreja" aria-hidden="true"></div>
     <div class="login-cartao-casamento" aria-label="Acesso ao sistema" style="background:#fff; border:1px solid var(--cor-borda-suave); border-radius:6px; padding:2rem; max-width:400px; width:100%; box-shadow:0 4px 20px rgba(184,146,91,0.15); text-align:center;">
+      <div id="painelLogin">
+      <div id="msgLogin" class="msg-senha" role="status"></div>
       <div class="form-group">
         <label for="inputUsuarioSistema" class="obrigatorio" style="text-align:left;">Usuário</label>
         <input type="text" id="inputUsuarioSistema" placeholder="Digite seu usuário" autocomplete="off" autocapitalize="words" onkeydown="if(event.key==='Enter') document.getElementById('inputSenhaSistema').focus()">
@@ -3190,6 +3203,35 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       </div>
       <div id="erroSenhaSistema" style="color:var(--cor-erro); font-size:0.85rem; margin-bottom:0.75rem; display:none;"></div>
       <button class="btn-success" onclick="validarSenhaSistema()" style="width:100%;">Entrar</button>
+      <button type="button" class="link-login" onclick="abrirRecuperacaoSenha()">Esqueci minha senha</button>
+      </div>
+      <div id="painelRecuperarSenha" hidden>
+        <h3>Recuperar senha</h3>
+        <p class="texto-login">Enviaremos um link para o e-mail cadastrado do casal<span id="emailRecuperacao"></span>.</p>
+        <div id="msgRecuperarSenha" class="msg-senha" role="status"></div>
+        <button type="button" class="btn-success" id="btnEnviarLinkSenha" onclick="enviarLinkRecuperacao()" style="width:100%;">Enviar link</button>
+        <button type="button" class="btn-secondary" onclick="mostrarPainelLogin('painelLogin')" style="width:100%; margin-top:.5rem;">Voltar ao login</button>
+      </div>
+      <div id="painelNovaSenha" hidden>
+        <h3>Criar nova senha</h3>
+        <div class="form-group">
+          <label for="recNovaSenha" class="obrigatorio" style="text-align:left;">Nova senha</label>
+          <div class="campo-senha">
+            <input type="password" id="recNovaSenha" placeholder="Mínimo de 8 caracteres" autocomplete="new-password" onkeydown="if(event.key==='Enter') document.getElementById('recConfirmaSenha').focus()">
+            <button type="button" class="btn-olho-senha" onclick="alternarVisibilidadeSenha('recNovaSenha', this)" aria-label="Mostrar senha" aria-pressed="false"><svg class="icone" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="recConfirmaSenha" class="obrigatorio" style="text-align:left;">Confirmar nova senha</label>
+          <div class="campo-senha">
+            <input type="password" id="recConfirmaSenha" placeholder="Repita a nova senha" autocomplete="new-password" onkeydown="if(event.key==='Enter') salvarSenhaRecuperada()">
+            <button type="button" class="btn-olho-senha" onclick="alternarVisibilidadeSenha('recConfirmaSenha', this)" aria-label="Mostrar senha" aria-pressed="false"><svg class="icone" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
+        </div>
+        <div id="msgNovaSenha" class="msg-senha" role="status"></div>
+        <button type="button" class="btn-success" id="btnSalvarSenhaRecuperada" onclick="salvarSenhaRecuperada()" style="width:100%;">Salvar nova senha</button>
+        <button type="button" class="btn-secondary" onclick="cancelarRecuperacaoSenha()" style="width:100%; margin-top:.5rem;">Cancelar</button>
+      </div>
     </div>
   </div>
 
@@ -3236,7 +3278,40 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     </div>
     <span id="contadorSessao" class="contador-sessao" role="timer" aria-live="off" hidden>Sessão encerra em: <strong id="tempoSessao">05:00</strong></span>
     <button type="button" class="btn-secondary botao-tema" id="botaoTema" onclick="alternarTema()" title="Alternar entre tema claro, escuro e automático" aria-label="Tema: claro">Tema</button>
+    <button type="button" class="btn-secondary" onclick="abrirAlterarSenha()">Alterar senha</button>
     <button type="button" class="btn-secondary botao-sair" onclick="sairDoSistema()" title="Encerrar a sessão e voltar à tela de senha">Sair</button>
+  </div>
+
+  <!-- Modal: alterar a senha de acesso (Supabase Auth) -->
+  <div class="modal" id="modalAlterarSenha" aria-hidden="true">
+    <div class="modal-content" style="max-width:440px;">
+      <button class="close-btn" aria-label="Fechar" onclick="fecharModal('modalAlterarSenha', true)">&times;</button>
+      <h3>Alterar senha</h3>
+      <p style="font-size:.9rem; line-height:1.5;">A senha é a mesma para Paula e Fábio. Ao trocar, avise o outro: os demais aparelhos serão desconectados.</p>
+        <div class="form-group">
+          <label for="altSenhaAtual" class="obrigatorio" style="text-align:left;">Senha atual</label>
+          <div class="campo-senha">
+            <input type="password" id="altSenhaAtual" placeholder="Senha atual" autocomplete="current-password" onkeydown="if(event.key==='Enter') document.getElementById('altNovaSenha').focus()">
+            <button type="button" class="btn-olho-senha" onclick="alternarVisibilidadeSenha('altSenhaAtual', this)" aria-label="Mostrar senha" aria-pressed="false"><svg class="icone" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="altNovaSenha" class="obrigatorio" style="text-align:left;">Nova senha</label>
+          <div class="campo-senha">
+            <input type="password" id="altNovaSenha" placeholder="Mínimo de 8 caracteres" autocomplete="new-password" onkeydown="if(event.key==='Enter') document.getElementById('altConfirmaSenha').focus()">
+            <button type="button" class="btn-olho-senha" onclick="alternarVisibilidadeSenha('altNovaSenha', this)" aria-label="Mostrar senha" aria-pressed="false"><svg class="icone" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="altConfirmaSenha" class="obrigatorio" style="text-align:left;">Confirmar nova senha</label>
+          <div class="campo-senha">
+            <input type="password" id="altConfirmaSenha" placeholder="Repita a nova senha" autocomplete="new-password" onkeydown="if(event.key==='Enter') salvarAlteracaoSenha()">
+            <button type="button" class="btn-olho-senha" onclick="alternarVisibilidadeSenha('altConfirmaSenha', this)" aria-label="Mostrar senha" aria-pressed="false"><svg class="icone" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
+        </div>
+        <div id="msgAlterarSenha" class="msg-senha" role="status"></div>
+      <button type="button" class="btn-success" id="btnSalvarAlteracaoSenha" onclick="salvarAlteracaoSenha()" style="width:100%;">Salvar nova senha</button>
+    </div>
   </div>
 
   <!-- Modal: instalar o app no iPhone/iPad (o Safari não permite instalar por botão) -->
@@ -6315,6 +6390,12 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
     // A segurança real do sistema é a senha em CONFIG_SISTEMA.seguranca.
     const SUPABASE_URL = 'https://axeknmqfwbiuhcvbdzbq.supabase.co';
     const SUPABASE_KEY = 'sb_publishable_8FHydPz2MLOd8HMgkHri4Q_LzQT4CJg';
+    // Link de recuperação de senha: o endereço é lido ANTES de o SDK limpá-lo.
+    const _hashEntrada = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+    const _veioDeRecuperacao = _hashEntrada.get('type') === 'recovery' && _hashEntrada.has('access_token');
+    const _linkRecuperacaoInvalido = _hashEntrada.has('error_code') || _hashEntrada.has('error_description');
+    // Só o próprio Supabase confirma a recuperação (evento PASSWORD_RECOVERY).
+    let _recuperacaoConfirmada = false;
     // Cliente Supabase (criado após o script externo carregar)
     let supabaseClient = null;
     let _tokenAcessoNuvem = null;   // JWT do usuário (quando o Supabase Auth está ativo)
@@ -6355,7 +6436,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         // Mantém o JWT atual à mão para a liberação do cadeado no fechamento
         // da aba (fetch keepalive não consegue esperar o SDK).
         if (supabaseClient.auth && typeof supabaseClient.auth.onAuthStateChange === 'function') {
-          supabaseClient.auth.onAuthStateChange((evento, sessao) => { _tokenAcessoNuvem = sessao ? sessao.access_token : null; });
+          supabaseClient.auth.onAuthStateChange((evento, sessao) => { if (evento === 'PASSWORD_RECOVERY') _recuperacaoConfirmada = true; _tokenAcessoNuvem = sessao ? sessao.access_token : null; });
         }
       } catch (e) {
         notificar('Erro ao conectar com a nuvem: ' + e.message + '\nO sistema não funcionará. Verifique sua conexão e recarregue a página.');
@@ -7025,9 +7106,173 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       }
       // Usuário e senha corretos → grava sessão, esconde a tela, carrega e inicializa
       if (erro) erro.style.display = 'none';
+      mensagemSenha('msgLogin', '');
       try { localStorage.setItem('gestaoCasamento_usuario', usuario); } catch (e) { /* ok */ }
       gravarSessaoValida();
       entrarNoSistema();
+    }
+
+    // ===== Alterar e recuperar a senha (Supabase Auth) =====
+    const SENHA_MINIMO = 8;
+    let _senhaEmAndamento = false;
+    function mensagemSenha(id, texto, ok) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = texto || '';
+      el.classList.toggle('ok', !!ok);
+    }
+    function limparCamposSenha(ids) {
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        // Volta a ocultar o texto, caso o "olho" tenha ficado ligado.
+        if (el.type === 'text') alternarVisibilidadeSenha(id, el.parentElement.querySelector('.btn-olho-senha'));
+        el.value = '';
+      });
+    }
+    function validarNovaSenha(nova, confirmacao) {
+      if (nova.length < SENHA_MINIMO) return 'A nova senha precisa ter pelo menos ' + SENHA_MINIMO + ' caracteres.';
+      if (nova !== confirmacao) return 'A confirmação não é igual à nova senha.';
+      return '';
+    }
+    function textoErroSenha(erro) {
+      const codigo = String((erro && erro.code) || '');
+      const texto = String((erro && erro.message) || '');
+      if (codigo === 'same_password') return 'A nova senha precisa ser diferente da atual.';
+      if (codigo === 'weak_password') return 'Senha fraca. Use uma mais longa, com letras e números.';
+      if (codigo === 'email_address_not_authorized' || /not authorized/i.test(texto)) return 'O Supabase não está autorizado a enviar para este e-mail. Ajuste a equipe do projeto ou o SMTP.';
+      if ((erro && erro.status === 429) || /rate_limit/.test(codigo)) return 'Muitas tentativas em pouco tempo. Aguarde e tente novamente.';
+      console.warn('Falha na operação de senha:', erro);
+      return 'Não foi possível concluir. Verifique a conexão e tente novamente.';
+    }
+    // Trava o botão e impede envio duplo durante a operação.
+    async function executarOperacaoSenha(idBotao, idMensagem, operacao) {
+      if (_senhaEmAndamento) return;
+      _senhaEmAndamento = true;
+      const botao = document.getElementById(idBotao);
+      if (botao) { botao.disabled = true; botao.setAttribute('aria-busy', 'true'); }
+      mensagemSenha(idMensagem, '');
+      try {
+        if (!await aguardarSupabase()) { mensagemSenha(idMensagem, 'Sem conexão com a nuvem. Tente novamente.'); return; }
+        await operacao();
+      } catch (erro) {
+        mensagemSenha(idMensagem, textoErroSenha(erro));
+      } finally {
+        _senhaEmAndamento = false;
+        if (botao) { botao.disabled = false; botao.removeAttribute('aria-busy'); }
+      }
+    }
+    function mostrarPainelLogin(id) {
+      ['painelLogin', 'painelRecuperarSenha', 'painelNovaSenha'].forEach(p => {
+        const el = document.getElementById(p);
+        if (el) el.hidden = p !== id;
+      });
+    }
+    // E-mail da conta: único hoje; com contas separadas, usa o usuário digitado.
+    function emailParaRecuperacao() {
+      const emails = CONFIG_SISTEMA.seguranca.autenticacaoSupabase.emails || {};
+      const unicos = [...new Set(Object.values(emails).map(e => String(e || '').trim().toLowerCase()).filter(Boolean))];
+      if (unicos.length === 1) return unicos[0];
+      return String(emails[normalizarUsuario(document.getElementById('inputUsuarioSistema').value)] || '').trim();
+    }
+    function abrirRecuperacaoSenha() {
+      const email = emailParaRecuperacao();
+      if (!email) {
+        const erro = document.getElementById('erroSenhaSistema');
+        erro.textContent = 'Digite primeiro o seu usuário (Paula ou Fábio).';
+        erro.style.display = 'block';
+        return;
+      }
+      document.getElementById('emailRecuperacao').textContent = ' (' + email.charAt(0) + '•••@' + email.split('@')[1] + ')';
+      mensagemSenha('msgRecuperarSenha', '');
+      mensagemSenha('msgLogin', '');
+      mostrarPainelLogin('painelRecuperarSenha');
+    }
+    function enviarLinkRecuperacao() {
+      return executarOperacaoSenha('btnEnviarLinkSenha', 'msgRecuperarSenha', async () => {
+        if (!/^https?:$/.test(location.protocol)) {
+          mensagemSenha('msgRecuperarSenha', 'Abra o sistema pelo endereço publicado na internet para recuperar a senha.');
+          return;
+        }
+        const { error } = await supabaseClient.auth.resetPasswordForEmail(emailParaRecuperacao(),
+          { redirectTo: location.origin + location.pathname });
+        if (error) throw error;
+        mensagemSenha('msgRecuperarSenha', 'Link solicitado. Confira a caixa de entrada e o spam.', true);
+      });
+    }
+    async function iniciarNovaSenhaPeloLink() {
+      limparSessao();
+      if (await aguardarSupabase()) {
+        await supabaseClient.auth.getSession();   // espera o SDK validar o link
+        for (let i = 0; i < 30 && !_recuperacaoConfirmada; i++) await new Promise(r => setTimeout(r, 100));
+      }
+      if (_recuperacaoConfirmada) {
+        mostrarPainelLogin('painelNovaSenha');
+        document.getElementById('recNovaSenha').focus();
+        return;
+      }
+      abrirRecuperacaoSenha();
+      mensagemSenha('msgRecuperarSenha', 'O link é inválido ou já expirou. Peça um novo.');
+    }
+    function salvarSenhaRecuperada() {
+      return executarOperacaoSenha('btnSalvarSenhaRecuperada', 'msgNovaSenha', async () => {
+        if (!_recuperacaoConfirmada) { mensagemSenha('msgNovaSenha', 'Este link já foi usado. Peça um novo.'); return; }
+        const nova = document.getElementById('recNovaSenha').value;
+        const problema = validarNovaSenha(nova, document.getElementById('recConfirmaSenha').value);
+        if (problema) { mensagemSenha('msgNovaSenha', problema); return; }
+        const { error } = await supabaseClient.auth.updateUser({ password: nova });
+        if (error) throw error;
+        _recuperacaoConfirmada = false;
+        // Encerra a sessão em todos os aparelhos, inclusive neste.
+        const { error: erroSaida } = await supabaseClient.auth.signOut({ scope: 'global' });
+        limparCamposSenha(['recNovaSenha', 'recConfirmaSenha']);
+        mostrarPainelLogin('painelLogin');
+        // Dentro do cartão: a área de notificações fica atrás da tela de login.
+        mensagemSenha('msgLogin', 'Senha alterada. Entre com a nova senha.' +
+          (erroSaida ? ' Não foi possível desconectar os outros aparelhos.' : ''), !erroSaida);
+        document.getElementById('inputUsuarioSistema').focus();
+      });
+    }
+    async function cancelarRecuperacaoSenha() {
+      _recuperacaoConfirmada = false;
+      limparCamposSenha(['recNovaSenha', 'recConfirmaSenha']);
+      mostrarPainelLogin('painelLogin');
+      if (supabaseClient) await supabaseClient.auth.signOut({ scope: 'local' });
+    }
+    function abrirAlterarSenha() {
+      limparCamposSenha(['altSenhaAtual', 'altNovaSenha', 'altConfirmaSenha']);
+      mensagemSenha('msgAlterarSenha', '');
+      abrirModal('modalAlterarSenha');
+      setTimeout(() => document.getElementById('altSenhaAtual').focus(), 50);
+    }
+    function salvarAlteracaoSenha() {
+      return executarOperacaoSenha('btnSalvarAlteracaoSenha', 'msgAlterarSenha', async () => {
+        const atual = document.getElementById('altSenhaAtual').value;
+        const nova = document.getElementById('altNovaSenha').value;
+        if (!atual) { mensagemSenha('msgAlterarSenha', 'Informe a senha atual.'); return; }
+        const problema = validarNovaSenha(nova, document.getElementById('altConfirmaSenha').value);
+        if (problema) { mensagemSenha('msgAlterarSenha', problema); return; }
+        if (nova === atual) { mensagemSenha('msgAlterarSenha', 'A nova senha precisa ser diferente da atual.'); return; }
+        const { data } = await supabaseClient.auth.getSession();
+        const email = data && data.session && data.session.user && data.session.user.email;
+        if (!email) { mensagemSenha('msgAlterarSenha', 'Sua sessão expirou. Saia e entre novamente.'); return; }
+        // O servidor confere a senha atual antes de aceitar a nova.
+        const { error: erroAtual } = await supabaseClient.auth.signInWithPassword({ email, password: atual });
+        if (erroAtual) {
+          if (erroAtual.code === 'invalid_credentials' || /invalid login/i.test(erroAtual.message || '')) {
+            mensagemSenha('msgAlterarSenha', 'A senha atual está incorreta.');
+            return;
+          }
+          throw erroAtual;
+        }
+        const { error } = await supabaseClient.auth.updateUser({ password: nova });
+        if (error) throw error;
+        const { error: erroSaida } = await supabaseClient.auth.signOut({ scope: 'others' });
+        limparCamposSenha(['altSenhaAtual', 'altNovaSenha', 'altConfirmaSenha']);
+        fecharModal('modalAlterarSenha', true);
+        notificar(erroSaida ? 'Senha alterada, mas não foi possível desconectar os outros aparelhos.' : 'Senha alterada com sucesso.',
+          erroSaida ? 'atencao' : 'info');
+      });
     }
 
     // Entra no sistema após a validação (ou após detectar sessão válida).
@@ -7909,8 +8154,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
       const todas = coletarPagamentosDetalhados();
       const linhas = todas.filter(l => l.pagador === pessoa);
       const totalCentavos = linhas.reduce((s, l) => s + l.valorCentavos, 0);
-      const compartilhadoCentavos = linhas.filter(l => l.compartilhado).reduce((s, l) => s + l.valorCentavos, 0);
-      return {linhas, totalCentavos, compartilhadoCentavos, individualCentavos: totalCentavos - compartilhadoCentavos,
+      return {linhas, totalCentavos,
         outros: todas.filter(l => l.pagador === 'Não informado')};
     }
     function tabelaRelatorioPagamentos(linhas, pessoa) {
@@ -7934,13 +8178,33 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         '</th></tr></thead><tbody>' + corpo + '</tbody><tfoot><tr><td colspan="5">TOTAL</td>' +
         '<td class="pagamentos-valor">' + formatarMoeda(total / 100) + '</td></tr></tfoot></table></div>';
     }
+    // Divisão 50/50 do total contratado (mesma fonte do cartão "Total contratado"
+    // do painel). Falta = parte da pessoa - o que ela já pagou; negativo = pagou a mais.
+    function calcularSaldoPessoa(pessoa, pagoCentavos) {
+      const totalCentavos = (dados.despesas || []).reduce((soma, d) =>
+        soma + Math.round(calcularTotalDevidoDespesaRapida(d) * 100), 0);
+      // Centavo ímpar fica com a noiva, como no rateio dos pagamentos.
+      const parteNoiva = Math.round(totalCentavos / 2);
+      const parteCentavos = pessoa === 'Noiva' ? parteNoiva : totalCentavos - parteNoiva;
+      const percentual = parteCentavos > 0 ? Math.min(100, Math.floor(pagoCentavos / parteCentavos * 100)) : 0;
+      return {totalCentavos, parteCentavos, faltaCentavos: parteCentavos - pagoCentavos, percentual};
+    }
     function conteudoRelatorioPagamentos(pessoa, relatorio) {
       const r = relatorio || obterRelatorioPagamentos(pessoa);
       const artigo = pessoa === 'Noiva' ? 'da noiva' : 'do noivo';
+      const saldo = calcularSaldoPessoa(pessoa, r.totalCentavos);
+      const semResponsavel = r.outros.reduce((soma, l) => soma + l.valorCentavos, 0);
+      const cartao = (rotulo, centavos, classe) => '<div' + (classe ? ' class="' + classe + '"' : '') + '><small>' + rotulo +
+        '</small><strong>' + formatarMoeda(centavos / 100) + '</strong></div>';
       let html = '<div class="pagamentos-resumo">' +
-        '<div><small>Total pago ' + (pessoa === 'Noiva' ? 'pela noiva' : 'pelo noivo') + '</small><strong>' + formatarMoeda(r.totalCentavos / 100) + '</strong></div>' +
-        '<div><small>Pagamentos individuais</small><strong>' + formatarMoeda(r.individualCentavos / 100) + '</strong></div>' +
-        '<div><small>Parte ' + artigo + ' nos pagamentos divididos</small><strong>' + formatarMoeda(r.compartilhadoCentavos / 100) + '</strong></div></div>';
+        cartao('Total contratado', saldo.totalCentavos) +
+        cartao('Parte ' + artigo, saldo.parteCentavos) +
+        cartao('Já pago', r.totalCentavos) +
+        cartao(saldo.faltaCentavos >= 0 ? 'Falta pagar' : 'Pagou a mais', Math.abs(saldo.faltaCentavos), 'pagamentos-falta') + '</div>' +
+        '<div class="pagamentos-progresso" aria-hidden="true"><div style="width:' + saldo.percentual + '%"></div></div>' +
+        '<p class="pagamentos-nota">' + saldo.percentual + '% da parte ' + artigo + ' já paga.' +
+        (semResponsavel ? ' <strong>Atenção:</strong> há ' + formatarMoeda(semResponsavel / 100) +
+          ' pagos sem responsável informado, que não foram descontados de ninguém.' : '') + '</p>';
       html += '<p class="pagamentos-nota">' + r.linhas.length + ' registro(s). O total corresponde ao gráfico “Quem já pagou”. ' +
         'Nos pagamentos meio a meio, aparece apenas a parte ' + artigo + '.</p>';
       html += r.linhas.length ? tabelaRelatorioPagamentos(r.linhas, pessoa) :
@@ -8026,7 +8290,7 @@ header .contador { font-family: 'Inter', sans-serif; letter-spacing: .06em; font
         '@page{size:A4 landscape;margin:12mm}body{font:12px Arial,sans-serif;color:#222;padding:18px}' +
         'h1{font-size:22px;margin-bottom:6px}.pagamentos-tabela-wrap{overflow:visible;border:0}' +
         '.pagamentos-tabela{min-width:0;font-size:11px}thead{display:table-header-group}' +
-        '.pagamentos-resumo{grid-template-columns:repeat(3,minmax(0,1fr))!important}' +
+        '.pagamentos-resumo{grid-template-columns:repeat(4,minmax(0,1fr))!important}' +
         '.pagamentos-tabela th{white-space:normal}.pagamentos-tabela tr{break-inside:avoid}' +
         '.pagamentos-tabela tfoot{display:table-row-group}.pagamentos-resumo>div{break-inside:avoid}' +
         '.pagamentos-tabela th,.pagamentos-tabela td{padding:8px}button{padding:10px;cursor:pointer}' +
@@ -16922,6 +17186,16 @@ blocoRsvp +
       if (monoLogin && typeof MONOGRAMA_BASE64 !== 'undefined') monoLogin.src = MONOGRAMA_BASE64;
       // Se a sessão da aba está ativa (incluindo após um F5/recarregar), entra
       // direto, sem pedir senha de novo.
+      // Link de recuperação tem prioridade sobre a entrada automática.
+      if (_veioDeRecuperacao) { iniciarNovaSenhaPeloLink(); return; }
+      if (_linkRecuperacaoInvalido) {
+        try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ok */ }
+        if (!sessaoAindaValida()) {
+          abrirRecuperacaoSenha();
+          mensagemSenha('msgRecuperarSenha', 'O link é inválido ou já expirou. Peça um novo.');
+          return;
+        }
+      }
       if (sessaoAindaValida()) {
         entrarNoSistema();
         return;
@@ -18379,6 +18653,7 @@ blocoRsvp +
           <button type="button" class="mobile-menu-item" id="mobileItemInstalarApp" data-mobile-acao="instalarApp" style="display:none;"><span class="mobile-menu-icone">${iconeSvg('instalar')}</span>Instalar app</button>
         </div>
         <div class="mobile-menu-grupo">
+          <button type="button" class="mobile-menu-item" data-mobile-acao="abrirAlterarSenha"><span class="mobile-menu-icone"><svg class="icone" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg></span>Alterar senha</button>
           <button type="button" class="mobile-menu-item mobile-perigo" data-mobile-acao="sair"><span class="mobile-menu-icone">${iconeSvg('sair')}</span>Sair do sistema</button>
         </div>`;
 
